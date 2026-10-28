@@ -107,6 +107,8 @@ class ResolvedConnectionSettings extends ResolvedSessionSettings
   final Future<void> Function(Connection connection)? onOpen;
   @override
   final KeepAliveSettings keepAlive;
+  @override
+  final SocketConnector? connector;
 
   ResolvedConnectionSettings(
     ConnectionSettings? super.settings,
@@ -115,7 +117,8 @@ class ResolvedConnectionSettings extends ResolvedSessionSettings
       timeZone = settings?.timeZone ?? fallback?.timeZone ?? 'UTC',
       encoding = settings?.encoding ?? fallback?.encoding ?? utf8,
       sslMode = settings?.sslMode ?? fallback?.sslMode ?? SslMode.require,
-      securityContext = settings?.securityContext ?? fallback?.securityContext,
+      securityContext = _tlsSource(settings, fallback)?.securityContext,
+      connector = _tlsSource(settings, fallback)?.connector,
       // TODO: consider merging the transformers
       transformer = settings?.transformer ?? fallback?.transformer,
       replicationMode =
@@ -126,7 +129,23 @@ class ResolvedConnectionSettings extends ResolvedSessionSettings
       typeRegistry =
           settings?.typeRegistry ?? fallback?.typeRegistry ?? TypeRegistry(),
       onOpen = settings?.onOpen ?? fallback?.onOpen,
-      keepAlive = _resolveKeepAlive(settings?.keepAlive, fallback?.keepAlive);
+      keepAlive = _resolveKeepAlive(settings?.keepAlive, fallback?.keepAlive) {
+    if (securityContext != null && connector != null) {
+      throw ArgumentError(
+        'securityContext does not apply to sockets that a connector opens. '
+        'Set only one of them.',
+      );
+    }
+  }
+
+  /// The settings that [securityContext] and [connector] both come from,
+  /// since a connector replaces the TLS that a context configures.
+  static ConnectionSettings? _tlsSource(
+    ConnectionSettings? settings,
+    ConnectionSettings? fallback,
+  ) => settings?.securityContext != null || settings?.connector != null
+      ? settings
+      : fallback;
 
   bool isMatchingConnection(ResolvedConnectionSettings other) {
     // `onOpen` deliberately isn't compared: it only runs once, when a
@@ -140,6 +159,7 @@ class ResolvedConnectionSettings extends ResolvedSessionSettings
         encoding == other.encoding &&
         sslMode == other.sslMode &&
         securityContext == other.securityContext &&
+        connector == other.connector &&
         transformer == other.transformer &&
         replicationMode == other.replicationMode &&
         typeRegistry == other.typeRegistry &&

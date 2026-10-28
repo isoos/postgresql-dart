@@ -53,6 +53,80 @@ void main() {
 
       expect(a.isMatchingConnection(b), isTrue);
     });
+
+    test('connections match only for an equal connector.', () {
+      final typeRegistry = TypeRegistry();
+      ResolvedConnectionSettings resolve(SocketConnector connector) =>
+          ResolvedConnectionSettings(
+            ConnectionSettings(
+              connector: connector,
+              typeRegistry: typeRegistry,
+            ),
+            null,
+          );
+
+      expect(
+        resolve(_Connector(1)).isMatchingConnection(resolve(_Connector(2))),
+        isFalse,
+      );
+      expect(
+        resolve(_Connector(1)).isMatchingConnection(resolve(_Connector(1))),
+        isTrue,
+      );
+    });
+  });
+
+  group('ResolvedConnectionSettings TLS', () {
+    final connector = _Connector(1);
+
+    test('securityContext replaces the connector of the fallback.', () {
+      final context = SecurityContext();
+
+      final settings = ResolvedConnectionSettings(
+        ConnectionSettings(securityContext: context),
+        ConnectionSettings(connector: connector),
+      );
+
+      expect(settings.securityContext, same(context));
+      expect(settings.connector, isNull);
+    });
+
+    test('connector replaces the securityContext of the fallback.', () {
+      final settings = ResolvedConnectionSettings(
+        ConnectionSettings(connector: connector),
+        ConnectionSettings(securityContext: SecurityContext()),
+      );
+
+      expect(settings.securityContext, isNull);
+      expect(settings.connector, same(connector));
+    });
+
+    test('settings without either keep those of the fallback.', () {
+      final settings = ResolvedConnectionSettings(
+        ConnectionSettings(applicationName: 'app'),
+        ConnectionSettings(connector: connector),
+      );
+
+      expect(settings.connector, same(connector));
+    });
+
+    test('settings that set both throw.', () {
+      final both = ConnectionSettings(
+        securityContext: SecurityContext(),
+        connector: connector,
+      );
+
+      expect(() => ResolvedConnectionSettings(both, null), throwsArgumentError);
+      expect(
+        () => ResolvedPoolSettings(
+          PoolSettings(
+            securityContext: SecurityContext(),
+            connector: connector,
+          ),
+        ),
+        throwsArgumentError,
+      );
+    });
   });
 
   group('ResolvedSessionSettings rejects non-positive timeouts', () {
@@ -88,4 +162,21 @@ void main() {
       expect(settings.queryTimeout, Duration(seconds: 1));
     });
   });
+}
+
+/// A connector that is equal to another one with the same [id].
+final class _Connector extends SocketConnector {
+  _Connector(this.id);
+
+  final int id;
+
+  @override
+  Future<Socket> connect(SocketConnectorContext context) =>
+      throw UnimplementedError();
+
+  @override
+  bool operator ==(Object other) => other is _Connector && other.id == id;
+
+  @override
+  int get hashCode => id.hashCode;
 }

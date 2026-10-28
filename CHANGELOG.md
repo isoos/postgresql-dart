@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Add `ConnectionSettings.connector` to open the socket of each connection in place of the built-in connect and TLS upgrade, for example to run TLS natively or to connect through a tunnel. `SocketConnectorContext.requestSsl` sends the SSLRequest for connectors that need it.
+
 ## 3.7.0
 
 **Behavior changes:**
