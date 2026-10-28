@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Add `ConnectionSettings.connector` to open the socket of each connection in place of the built-in connect and TLS upgrade, for example to run TLS natively or to connect through a tunnel. `SocketConnectorContext.requestSsl` sends the SSLRequest for connectors that need it.
+
 ## 3.7.1
 
 - Fix a leaked socket when the server accepts TLS but never completes the handshake: the TLS upgrade now runs over a `RawSocket` that the driver closes at the `connectTimeout` deadline.

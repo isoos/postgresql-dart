@@ -18,6 +18,7 @@ import '../protocol/messages/logical_replication_messages.dart';
 import '../protocol/protocol.dart';
 import '../query/query_description.dart';
 import '../types/type_registry.dart';
+import '../utils/timeout.dart';
 import 'channels.dart';
 import 'connection_info.dart';
 import 'database_info.dart';
@@ -339,51 +340,23 @@ class PgConnectionImplementation extends _PgSessionBase implements Connection {
     required CodecContext codecContext,
     StreamTransformer<Uint8List, Uint8List>? incomingBytesTransformer,
   }) async {
-    final host = endpoint.host;
-    final port = endpoint.port;
-
-    final address = endpoint.isUnixSocket
-        ? InternetAddress(host, type: InternetAddressType.unix)
-        : host;
-
-    if (settings.sslMode != SslMode.disable) {
+    if (settings.connector == null && settings.sslMode != SslMode.disable) {
       return _openSecure(
-        address,
-        port,
+        endpoint.isUnixSocket
+            ? InternetAddress(endpoint.host, type: InternetAddressType.unix)
+            : endpoint.host,
+        endpoint.port,
         settings,
         codecContext,
         incomingBytesTransformer,
       );
     }
 
-    final socket = await Socket.connect(
-      address,
-      port,
-      timeout: settings.connectTimeout,
-    );
+    final socket = await _openSocket(endpoint, settings);
 
-    if (!endpoint.isUnixSocket) {
-      try {
-        // Disable Nagle's algorithm before the first write. The VM reports a
-        // failure to set it by throwing, never by returning false.
-        socket.setOption(SocketOption.tcpNoDelay, true);
-      } on UnsupportedError {
-        // Some socket implementations do not support this option.
-      } catch (_) {
-        // No channel owns the socket yet if configuring it fails.
-        socket.destroy();
-        rethrow;
-      }
-      applyKeepAlive(socket, settings.keepAlive);
-    }
-
-    // Sockets are single-subscription streams: expose it as a new stream.
-    Stream<Uint8List> adaptedStream = async.SubscriptionStream(
-      // ignore: cancel_subscriptions
-      socket.listen(null),
-    );
+    Stream<Uint8List> incoming = StreamView(socket);
     if (incomingBytesTransformer != null) {
-      adaptedStream = adaptedStream.transform(incomingBytesTransformer);
+      incoming = incoming.transform(incomingBytesTransformer);
     }
 
     final outgoingSocket = async.StreamSinkExtensions(socket).transform<Uint8List>(
@@ -399,10 +372,10 @@ class PgConnectionImplementation extends _PgSessionBase implements Connection {
 
     return (
       StreamChannel<List<int>>(
-        adaptedStream,
+        incoming,
         outgoingSocket,
       ).transform(messageTransformer(codecContext)),
-      false,
+      socket is SecureSocket,
     );
   }
 
@@ -555,6 +528,67 @@ class PgConnectionImplementation extends _PgSessionBase implements Connection {
       unawaited(subscription?.cancel() ?? Future<void>.value());
       rethrow;
     }
+  }
+
+  /// Opens the socket of a connection that [_openSecure] does not open: one
+  /// from the connector, or one without TLS.
+  static Future<Socket> _openSocket(
+    Endpoint endpoint,
+    ResolvedConnectionSettings settings,
+  ) async {
+    final connector = settings.connector;
+    if (connector != null) {
+      final socket = await timeoutReleasingLate(
+        connector.connect(
+          SocketConnectorContext(
+            endpoint: endpoint,
+            sslMode: settings.sslMode,
+            timeout: settings.connectTimeout,
+          ),
+        ),
+        settings.connectTimeout,
+        release: (socket) => socket.destroy(),
+        message: 'Connection timed out',
+      );
+      _configureTcp(socket, settings.keepAlive, skipUnix: true);
+      return socket;
+    }
+
+    assert(settings.sslMode == SslMode.disable);
+    final socket = await Socket.connect(
+      endpoint.isUnixSocket
+          ? InternetAddress(endpoint.host, type: InternetAddressType.unix)
+          : endpoint.host,
+      endpoint.port,
+      timeout: settings.connectTimeout,
+    );
+    if (!endpoint.isUnixSocket) {
+      _configureTcp(socket, settings.keepAlive);
+    }
+    return socket;
+  }
+
+  /// Disables Nagle's algorithm on [socket] and applies [keepAlive].
+  ///
+  /// With [skipUnix], does neither if [socket] turns out to be a Unix socket.
+  static void _configureTcp(
+    Socket socket,
+    KeepAliveSettings keepAlive, {
+    bool skipUnix = false,
+  }) {
+    try {
+      if (skipUnix && socket.address.type == InternetAddressType.unix) {
+        return;
+      }
+      socket.setOption(SocketOption.tcpNoDelay, true);
+    } on UnsupportedError {
+      // Some socket implementations do not support these.
+    } catch (_) {
+      // No channel owns the socket yet if configuring it fails.
+      socket.destroy();
+      rethrow;
+    }
+    applyKeepAlive(socket, keepAlive);
   }
 
   final Endpoint _endpoint;
