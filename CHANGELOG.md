@@ -6,6 +6,7 @@
 - Fix a negative `numeric` value between -1 and 0 being decoded (on text protocol) without its leading zero (`-.5` instead of `-0.5`).
 - Fix a `numeric` parameter in exponent notation failing to encode, including a `double` that prints that way (such as `1e-7` or `1e+21`).
 - Decode binary `oid` and `regclass` values as unsigned integers instead of `UndecodedBytes`.
+- Fix a simple query with several statements that return rows (e.g. `SELECT 1; SELECT 2` with `QueryMode.simple` or `ignoreRows`) failing with `Bad state: Future already completed` and closing the connection. The `Result` holds the rows of every result set, each row with the schema of its own result set; `Result.schema` describes the first one.
 
 ## 3.7.2
 

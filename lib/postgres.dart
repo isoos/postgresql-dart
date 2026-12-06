@@ -387,6 +387,13 @@ abstract class Statement {
 
 class Result extends UnmodifiableListView<ResultRow> {
   final int affectedRows;
+
+  /// The schema of the rows.
+  ///
+  /// A simple query with several statements (see [QueryMode.simple]) can
+  /// return several result sets: their rows are all part of this [Result],
+  /// each with the [ResultRow.schema] of its own result set, and this is the
+  /// schema of the first one.
   final ResultSchema schema;
 
   Result({
