@@ -76,11 +76,13 @@ abstract class _PgSessionBase implements Session {
 
   void _checkActive() {
     if (_sessionClosed) {
-      throw PgException(
-        'Session or transaction has already finished, did you forget to await a statement?',
-      );
+      throw _connection._closeError ??
+          PgException(
+            'Session or transaction has already finished, did you forget to await a statement?',
+          );
     } else if (_connection._isClosing) {
-      throw PgException('Connection is closing down');
+      throw _connection._closeError ??
+          PgException('Connection is closing down');
     }
   }
 
@@ -132,9 +134,10 @@ abstract class _PgSessionBase implements Session {
 
   void _verifyStateBeforeQuery() {
     if (_connection._isClosing || _sessionClosed) {
-      throw PgException(
-        'Attempting to execute query, but connection is not open.',
-      );
+      throw _connection._closeError ??
+          PgException(
+            'Attempting to execute query, but connection is not open.',
+          );
     }
     // `run` and `runTx` hold the connection's lock: inside their callbacks only
     // the session they passed may be used. Calls from outside simply queue.
@@ -523,6 +526,11 @@ class PgConnectionImplementation extends _PgSessionBase implements Connection {
   bool _isClosing = false;
   bool _socketIsBroken = false;
 
+  /// The server error that closed the connection, e.g. the FATAL error sent
+  /// for `pg_terminate_backend` or `idle_in_transaction_session_timeout`.
+  /// Calls made after it throw this error instead of a generic one.
+  ServerException? _closeError;
+
   _PendingOperation? _pending;
   // Errors happening while a transaction is active will roll back the
   // transaction and should be reporte to the user.
@@ -638,10 +646,11 @@ class PgConnectionImplementation extends _PgSessionBase implements Connection {
   /// meaningfully catch.
   void _send(Message message) {
     if (_isClosing) {
-      throw PgException(
-        'Unable to send message: the connection is closing or already '
-        'closed.',
-      );
+      throw _closeError ??
+          PgException(
+            'Unable to send message: the connection is closing or already '
+            'closed.',
+          );
     }
     try {
       _channel.sink.add(message);
@@ -965,6 +974,9 @@ class PgConnectionImplementation extends _PgSessionBase implements Connection {
     _socketIsBroken = _socketIsBroken || socketIsBroken;
     if (!_isClosing) {
       _isClosing = true;
+      if (cause is ServerException) {
+        _closeError = cause;
+      }
       try {
         if (interruptRunning) {
           // Own try/catch: a bug here must not skip the socket/session
