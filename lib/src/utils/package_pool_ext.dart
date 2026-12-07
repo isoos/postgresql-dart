@@ -5,12 +5,16 @@ import 'package:stack_trace/stack_trace.dart';
 
 extension PackagePoolExt on Pool {
   Future<PoolResource> requestWithTimeout(Duration timeout) async {
+    if (timeout <= Duration.zero) {
+      if (isClosed) {
+        return await request();
+      }
+      throw TimeoutException('Failed to acquire pool lock.');
+    }
+
+    final sw = Stopwatch()..start();
     final completer = Completer<PoolResource>();
 
-    // Timer handles Duration.zero (and negative durations) by firing on the
-    // next tick - matching how Future.timeout()/Socket.connect() already
-    // treat this same connectTimeout value elsewhere, instead of a silent
-    // "wait forever".
     final timer = Timer(timeout, () {
       if (!completer.isCompleted) {
         completer.completeError(const _AcquireTimedOut());
@@ -27,6 +31,11 @@ extension PackagePoolExt on Pool {
           timer.cancel();
           if (completer.isCompleted) {
             resource.release();
+            return;
+          }
+          if (sw.elapsed >= timeout) {
+            resource.release();
+            completer.completeError(const _AcquireTimedOut());
             return;
           }
           completer.complete(resource);
@@ -59,8 +68,11 @@ extension PackagePoolExt on Pool {
   }) async {
     final sw = Stopwatch()..start();
     final resource = await requestWithTimeout(timeout);
-    final remainingTimeout = timeout - sw.elapsed;
     try {
+      final remainingTimeout = timeout - sw.elapsed;
+      if (remainingTimeout <= Duration.zero) {
+        throw TimeoutException('Failed to acquire pool lock.');
+      }
       return await callback(remainingTimeout);
     } finally {
       resource.release();

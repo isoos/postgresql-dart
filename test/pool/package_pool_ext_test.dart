@@ -94,21 +94,75 @@ void main() {
       expect(trace.toString(), contains('acquireFromCaller'));
     });
 
+    test(
+      'acquire with a zero or negative timeout fails fast even when pool is free',
+      () async {
+        final pool = Pool(1);
+        for (final timeout in [Duration.zero, Duration(milliseconds: -10)]) {
+          await expectLater(
+            pool.requestWithTimeout(timeout),
+            throwsA(isA<TimeoutException>()),
+          );
+          var callbackInvoked = false;
+          await expectLater(
+            pool.withRequestTimeout(timeout: timeout, (_) {
+              callbackInvoked = true;
+            }),
+            throwsA(isA<TimeoutException>()),
+          );
+          expect(callbackInvoked, isFalse);
+        }
+        // Pool must still be usable with no leaked permits.
+        final r = await pool.request();
+        r.release();
+        await pool.close();
+      },
+    );
+
+    test(
+      'acquire fails and releases permit if event loop stalls past timeout',
+      () async {
+        final pool = Pool(1);
+        final holder = await pool.request();
+        final waiter = pool.requestWithTimeout(Duration(milliseconds: 30));
+
+        // Block the event loop past the timeout so the timer cannot run yet,
+        // then release the holder in the same turn so request() resolves via
+        // microtask before the timer fires.
+        final stall = Stopwatch()..start();
+        while (stall.elapsedMilliseconds < 60) {}
+        holder.release();
+
+        await expectLater(waiter, throwsA(isA<TimeoutException>()));
+
+        // The released permit must not have been leaked.
+        final next = await pool.request();
+        next.release();
+        await pool.close();
+      },
+    );
+
     test('acquire on a closed pool fails with a StateError', () async {
       final pool = Pool(1);
       await pool.close();
-      Future<void> acquireFromCaller() async {
-        await pool.requestWithTimeout(Duration(seconds: 1));
+      Future<void> acquireFromCaller(Duration timeout) async {
+        await pool.requestWithTimeout(timeout);
       }
 
-      StackTrace? trace;
-      try {
-        await acquireFromCaller();
-        fail('expected a StateError');
-      } on StateError catch (_, st) {
-        trace = st;
+      for (final timeout in [
+        Duration(seconds: 1),
+        Duration.zero,
+        Duration(milliseconds: -10),
+      ]) {
+        StackTrace? trace;
+        try {
+          await acquireFromCaller(timeout);
+          fail('expected a StateError');
+        } on StateError catch (_, st) {
+          trace = st;
+        }
+        expect(trace.toString(), contains('acquireFromCaller'));
       }
-      expect(trace.toString(), contains('acquireFromCaller'));
     });
   });
 }
