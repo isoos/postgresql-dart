@@ -75,6 +75,40 @@ void main() {
       );
     });
 
+    final callsAfterClose = <String, Future<void> Function(Connection)>{
+      'execute': (c) => c.execute('SELECT 1'),
+      'run': (c) => c.run((s) => s.execute('SELECT 1')),
+      'runTx': (c) => c.runTx((s) => s.execute('SELECT 1')),
+    };
+    for (final MapEntry(key: name, value: call) in callsAfterClose.entries) {
+      test('$name after the server terminated an idle connection', () async {
+        final res = await conn2.execute(
+          "SELECT pid FROM pg_stat_activity where application_name = '$conn1Name';",
+        );
+        await conn2.execute('select pg_terminate_backend(${res.first.first});');
+        await conn1.closed;
+
+        await expectLater(
+          call(conn1),
+          throwsA(
+            isA<ServerException>().having((e) => e.code, 'code', '57P01'),
+          ),
+        );
+      });
+    }
+
+    test('runTx after the server ended its idle transaction', () async {
+      await expectLater(
+        conn1.runTx((tx) async {
+          await tx.execute(
+            "SET LOCAL idle_in_transaction_session_timeout = '100ms'",
+          );
+          await conn1.closed;
+        }),
+        throwsA(isA<ServerException>().having((e) => e.code, 'code', '25P03')),
+      );
+    });
+
     test('empty query does not close connection', () async {
       await conn1.execute('-- test');
       expect(await conn1.execute('SELECT 1'), [

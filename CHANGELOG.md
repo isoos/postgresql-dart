@@ -2,6 +2,7 @@
 
 ## 3.7.1
 
+- Fix the server's error being lost when it closes the connection between statements (e.g. `idle_in_transaction_session_timeout` or `pg_terminate_backend`): later calls on that connection now throw that `ServerException` instead of a generic `PgException` (`Connection is closing down`, `connection is not open`).
 - Fix pool connection acquisition when `connectTimeout` is exhausted: fail fast instead of disposing a healthy idle connection or opening a new connection with a negative timeout.
 
 ## 3.7.0

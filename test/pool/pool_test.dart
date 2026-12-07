@@ -183,6 +183,25 @@ void main() {
       },
     );
 
+    test('runTx after the server ended its idle transaction throws the server '
+        'error and drops the connection', () async {
+      final db = Pool.withEndpoints([
+        await server.endpoint(),
+      ], settings: PoolSettings(maxConnectionCount: 1));
+      addTearDown(db.close);
+
+      await expectLater(
+        db.runTx((tx) async {
+          await tx.execute(
+            "SET LOCAL idle_in_transaction_session_timeout = '100ms'",
+          );
+          await Future<void>.delayed(const Duration(seconds: 1));
+        }),
+        throwsA(isA<ServerException>().having((e) => e.code, 'code', '25P03')),
+      );
+      expect(await db.execute('SELECT 1'), hasLength(1));
+    });
+
     test('bad query does not lock up pool instance', () async {
       final db = Pool.withEndpoints([
         await server.endpoint(),
