@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.7.1
+
+- Fix pool connection acquisition when `connectTimeout` is exhausted: fail fast instead of disposing a healthy idle connection or opening a new connection with a negative timeout.
+
 ## 3.7.0
 
 **Behavior changes:**
