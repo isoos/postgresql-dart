@@ -4,6 +4,7 @@
 
 - Fix the server's error being lost when it closes the connection between statements (e.g. `idle_in_transaction_session_timeout` or `pg_terminate_backend`): later calls on that connection now throw that `ServerException` instead of a generic `PgException` (`Connection is closing down`, `connection is not open`).
 - Fix pool connection acquisition when `connectTimeout` is exhausted: fail fast instead of disposing a healthy idle connection or opening a new connection with a negative timeout.
+- Fix a simple query with several statements that return rows (e.g. `SELECT 1; SELECT 2` with `QueryMode.simple` or `ignoreRows`) failing with `Bad state: Future already completed` and closing the connection. The `Result` holds the rows of every result set, each row with the schema of its own result set; `Result.schema` describes the first one.
 
 ## 3.7.0
 

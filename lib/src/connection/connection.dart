@@ -1389,7 +1389,12 @@ class _PgResultStreamSubscription
               isBinaryEncoding: field.isBinaryEncoding,
             ),
         ]);
-        _schema.complete(schema);
+        // A simple query with several statements sends one row description
+        // per result set. The rows that follow use the latest one (each row
+        // carries its own schema), while [schema] reports the first.
+        if (!_schema.isCompleted) {
+          _schema.complete(schema);
+        }
       case DataRowMessage():
         if (!ignoreRows) {
           final schema = _resultSchema!;

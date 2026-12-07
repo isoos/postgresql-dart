@@ -274,6 +274,59 @@ void main() {
       expect(res.affectedRows, 2);
     });
 
+    test('returns the rows of every result set of a simple query', () async {
+      final res = await connection.execute(
+        "SELECT 1 AS a; SELECT 'x' AS b, 2 AS c",
+        queryMode: QueryMode.simple,
+      );
+      expect(res, [
+        [1],
+        ['x', 2],
+      ]);
+      expect(res.affectedRows, 2);
+      expect(res.schema.columns.map((c) => c.columnName), ['a']);
+      // Each row carries the schema of the result set it belongs to.
+      expect(res[0].toColumnMap(), {'a': 1});
+      expect(res[1].toColumnMap(), {'b': 'x', 'c': 2});
+
+      // The connection is still usable.
+      expect(connection.isOpen, isTrue);
+      expect(await connection.execute('SELECT 9'), [
+        [9],
+      ]);
+    });
+
+    test('several result sets with ignoreRows', () async {
+      final res = await connection.execute(
+        'SELECT 1; SELECT 2, 3',
+        ignoreRows: true,
+      );
+      expect(res, isEmpty);
+      expect(res.affectedRows, 2);
+      expect(await connection.execute('SELECT 9'), [
+        [9],
+      ]);
+    });
+
+    test('several result sets in a transaction', () async {
+      final res = await connection.runTx(
+        (tx) => tx.execute(
+          'SELECT 1 AS a; SELECT 2 AS b; SELECT 3 AS c',
+          queryMode: QueryMode.simple,
+        ),
+      );
+      expect(res, [
+        [1],
+        [2],
+        [3],
+      ]);
+      expect(res.map((r) => r.schema.columns.single.columnName), [
+        'a',
+        'b',
+        'c',
+      ]);
+    });
+
     test('queue multiple queries concurrently, execute sequentially', () async {
       final sw = Stopwatch()..start();
       await Future.wait([
