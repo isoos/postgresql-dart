@@ -23,6 +23,7 @@ import 'connection_info.dart';
 import 'database_info.dart';
 import 'keep_alive.dart';
 import 'resolved_settings.dart';
+import 'session_state.dart';
 
 /// Zone key of the [_LockScope]s whose `run` or `runTx` callback the current
 /// zone is inside.
@@ -159,7 +160,6 @@ abstract class _PgSessionBase implements Session {
       query,
       typeRegistry: _connection._settings.typeRegistry,
     );
-    _connection._trackSessionState(description.transformedSql);
     final variables = description.bindParameters(
       parameters,
       ignoreSuperfluous: _settings.ignoreSuperfluousParameters,
@@ -237,7 +237,6 @@ abstract class _PgSessionBase implements Session {
       query,
       typeRegistry: _connection._settings.typeRegistry,
     );
-    conn._trackSessionState(description.transformedSql);
 
     await _sendAndWaitForQuery<ParseCompleteMessage>(
       buildParseMessage(description, name, fallbackTypes),
@@ -296,8 +295,7 @@ class PgConnectionImplementation extends _PgSessionBase implements Connection {
       if (connection._settings.onOpen != null) {
         await connection._settings.onOpen!(connection);
       }
-      connection._sessionDirty = false;
-      connection._holdsSessionLocks = false;
+      connection._sessionState.clear();
     } catch (e, s) {
       // Startup (or onOpen) failed - the socket and its listener must not be
       // left dangling, otherwise this becomes an unreferenced connection
@@ -555,42 +553,18 @@ class PgConnectionImplementation extends _PgSessionBase implements Connection {
     _ => TransactionStatus.idle,
   };
 
-  bool _sessionDirty = false;
-  bool _holdsSessionLocks = false;
-
-  // Statements that may leave state behind on the server session. This is
-  // deliberately broad: a false positive only costs one extra reset.
-  static final _statefulSql = RegExp(
-    r'\b(set|listen|prepare|declare|load|set_config|temp|temporary|lo_\w+|'
-    r'pg_(try_)?advisory_lock\w*)\b',
-    caseSensitive: false,
-  );
-
-  // Session-level advisory locks (the transaction-level `_xact_` variants
-  // release themselves) keep blocking other sessions until released.
-  static final _sessionLockSql = RegExp(
-    r'\bpg_(try_)?advisory_lock\w*',
-    caseSensitive: false,
-  );
-
-  void _trackSessionState(String sql) {
-    if (!_sessionDirty && _statefulSql.hasMatch(sql)) {
-      _sessionDirty = true;
-    }
-    if (!_holdsSessionLocks && _sessionLockSql.hasMatch(sql)) {
-      _holdsSessionLocks = true;
-    }
-  }
+  final _sessionState = SessionStateTracker();
 
   /// Whether a statement ran that may have taken a session-level advisory
   /// lock, which must not be held while the connection sits idle.
   @internal
-  bool get mayHoldSessionLocks => _holdsSessionLocks;
+  bool get mayHoldSessionLocks => _sessionState.mayHoldLocks;
 
   /// Whether a statement ran that may have changed the server session state
-  /// (settings, listeners, temp objects, advisory locks...).
+  /// (settings, listeners, temp objects, advisory locks...). It is told from
+  /// the command tags the server answers with, see [SessionStateTracker].
   @internal
-  bool get isSessionDirty => _sessionDirty;
+  bool get isSessionDirty => _sessionState.isDirty;
 
   /// Verifies that the server still answers on this connection.
   @internal
@@ -603,14 +577,12 @@ class PgConnectionImplementation extends _PgSessionBase implements Connection {
   @internal
   Future<void> resetSession() async {
     await execute(Sql('DISCARD ALL'), queryMode: QueryMode.simple);
-    _sessionDirty = false;
-    _holdsSessionLocks = false;
+    _sessionState.clear();
     final onOpen = _settings.onOpen;
     if (onOpen != null) {
       await onOpen(this);
     }
-    _sessionDirty = false;
-    _holdsSessionLocks = false;
+    _sessionState.clear();
   }
 
   @override
@@ -708,6 +680,9 @@ class PgConnectionImplementation extends _PgSessionBase implements Connection {
 
       if (message is ReadyForQueryMessage) {
         _transactionStatus = message.state;
+        _sessionState.readyForQuery(
+          inTransaction: message.state != ReadyForQueryMessageState.idle,
+        );
       }
 
       if (message is ParameterStatusMessage) {
@@ -1185,6 +1160,13 @@ class _PgResultStreamSubscription
   final Trace? _parentTrace;
   final Trace _callerTrace;
 
+  /// The statement's SQL, to tell what its command tag may have changed.
+  InternalQueryDescription? _description;
+  String? _sql;
+
+  SqlSessionHints _sessionHints() =>
+      _description?.sessionHints ?? scanSessionHints(_sql ?? '');
+
   _PgResultStreamSubscription(
     _BoundStatement statement,
     this._controller,
@@ -1192,6 +1174,7 @@ class _PgResultStreamSubscription
     Trace? callerTrace,
   }) : session = statement.statement._effectiveSession,
        ignoreRows = false,
+       _description = statement.statement._description,
        _parentTrace = statement.statement._trace,
        _callerTrace =
            callerTrace ??
@@ -1258,7 +1241,8 @@ class _PgResultStreamSubscription
     this.ignoreRows, {
     Trace? callerTrace,
     void Function()? cleanup,
-  }) : _parentTrace = null,
+  }) : _sql = sql,
+       _parentTrace = null,
        _callerTrace = callerTrace ?? session._settings.captureTrace() {
     _scheduleStatement(() async {
       connection._pending = this;
@@ -1442,6 +1426,7 @@ class _PgResultStreamSubscription
         // since, if multiple statements are running in a single SQL string,
         // we'll get this more than once.
         _affectedRowsSoFar += message.rowsAffected;
+        connection._sessionState.commandComplete(message.tag, _sessionHints());
       case ReadyForQueryMessage():
         // CloseComplete does not end the exchange. On an error PostgreSQL
         // skips Close and drains to Sync, so it may not arrive at all.
