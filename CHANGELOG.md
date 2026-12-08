@@ -2,6 +2,7 @@
 
 ## 3.7.1
 
+- Fix a leaked socket when the server accepts TLS but never completes the handshake: the TLS upgrade now runs over a `RawSocket` that the driver closes at the `connectTimeout` deadline.
 - Fix the server's error being lost when it closes the connection between statements (e.g. `idle_in_transaction_session_timeout` or `pg_terminate_backend`): later calls on that connection now throw that `ServerException` instead of a generic `PgException` (`Connection is closing down`, `connection is not open`).
 - Fix pool connection acquisition when `connectTimeout` is exhausted: fail fast instead of disposing a healthy idle connection or opening a new connection with a negative timeout.
 - Pool connections are reset less often: whether the session changed is now told from the command tag the server answers with.
