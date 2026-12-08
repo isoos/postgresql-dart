@@ -1,4 +1,5 @@
 import '../../postgres.dart';
+import '../connection/session_state.dart';
 import 'variable_tokenizer.dart';
 
 class SqlImpl implements Sql {
@@ -32,6 +33,9 @@ class InternalQueryDescription {
 
   final List<Type?>? parameterTypes;
   final Map<String, int>? namedVariables;
+
+  /// What [transformedSql] hints about the session state it may leave behind.
+  late final SqlSessionHints sessionHints = scanSessionHints(transformedSql);
 
   InternalQueryDescription._(
     this.transformedSql,

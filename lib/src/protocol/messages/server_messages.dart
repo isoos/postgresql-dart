@@ -215,6 +215,10 @@ class NotificationResponseMessage extends ServerMessage {
 class CommandCompleteMessage extends ServerMessage {
   final int rowsAffected;
 
+  /// The command tag the server reported, e.g. `SET`, `UPDATE 3` or
+  /// `INSERT 0 1`.
+  final String tag;
+
   /// Match the digits at the end of the string.
   /// Possible values are:
   ///  ```
@@ -234,7 +238,7 @@ class CommandCompleteMessage extends ServerMessage {
   ///  *oid is only used with `INSERT` and it's always 0.
   static final _affectedRowsExp = RegExp(r'\d+$');
 
-  CommandCompleteMessage._(this.rowsAffected);
+  CommandCompleteMessage._(this.rowsAffected, this.tag);
 
   @internal
   factory CommandCompleteMessage.parse(PgByteDataReader reader) {
@@ -244,7 +248,7 @@ class CommandCompleteMessage extends ServerMessage {
     if (match != null) {
       rowsAffected = int.parse(match.group(0)!);
     }
-    return CommandCompleteMessage._(rowsAffected);
+    return CommandCompleteMessage._(rowsAffected, str);
   }
 
   @override

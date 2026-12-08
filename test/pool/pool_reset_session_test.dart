@@ -79,6 +79,74 @@ void main() {
       expect(await appName(pool), 'leaked');
     });
 
+    group('transactions and statements that leave no session state', () {
+      // `onOpen` runs again on every reset, so counting it tells resets.
+      Future<(Pool, int Function())> openCounting() async {
+        var opens = 0;
+        final pool = Pool.withEndpoints(
+          [await server.endpoint()],
+          settings: PoolSettings(
+            maxConnectionCount: 1,
+            onOpen: (c) async {
+              opens++;
+            },
+          ),
+        );
+        // Make sure the connection exists, and its first open is counted.
+        await pool.execute('SELECT 1');
+        return (pool, () => opens);
+      }
+
+      test('UPDATE ... SET and quoted keywords do not reset', () async {
+        final (pool, opens) = await openCounting();
+        addTearDown(pool.close);
+        await pool.execute('CREATE TABLE IF NOT EXISTS t_noreset (a text)');
+        final before = opens();
+        await pool.execute("INSERT INTO t_noreset VALUES ('set the table')");
+        await pool.execute("UPDATE t_noreset SET a = 'x'");
+        await pool.execute('SELECT 1');
+        expect(opens(), before);
+      });
+
+      test('SET LOCAL and SET TRANSACTION do not reset', () async {
+        final (pool, opens) = await openCounting();
+        addTearDown(pool.close);
+        final before = opens();
+        await pool.runTx((tx) async {
+          await tx.execute('SET TRANSACTION ISOLATION LEVEL SERIALIZABLE');
+          await tx.execute("SET LOCAL application_name = 'local'");
+        });
+        await pool.execute('SELECT 1');
+        expect(opens(), before);
+      });
+
+      test('SET in a rolled back transaction does not reset', () async {
+        final (pool, opens) = await openCounting();
+        addTearDown(pool.close);
+        final before = opens();
+        await expectLater(
+          pool.runTx((tx) async {
+            await tx.execute("SET application_name = 'rolled_back'");
+            throw StateError('rollback');
+          }),
+          throwsStateError,
+        );
+        await pool.execute('SELECT 1');
+        expect(opens(), before);
+      });
+
+      test('SET in a committed transaction still resets', () async {
+        final (pool, opens) = await openCounting();
+        addTearDown(pool.close);
+        final before = opens();
+        await pool.runTx((tx) async {
+          await tx.execute("SET application_name = 'committed'");
+        });
+        expect(await appName(pool), isNot('committed'));
+        expect(opens(), before + 1);
+      });
+    });
+
     group('idle check', () {
       Future<Pool> openIdle(Duration? idleCheckAfter) async =>
           Pool.withEndpoints(
