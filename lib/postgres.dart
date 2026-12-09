@@ -10,6 +10,7 @@ import 'package:stream_channel/stream_channel.dart';
 
 import 'src/connection/connection.dart';
 import 'src/connection/replication.dart';
+import 'src/connection/socket_connector.dart';
 import 'src/protocol/protocol.dart';
 import 'src/query/query_description.dart';
 import 'src/types/type_registry.dart';
@@ -18,6 +19,8 @@ import 'src/types/types.dart';
 export 'src/connection/connection_info.dart' show ConnectionInfo;
 export 'src/connection/database_info.dart' show DatabaseInfo;
 export 'src/connection/replication.dart';
+export 'src/connection/socket_connector.dart'
+    show SocketConnector, SocketConnectorContext;
 export 'src/exceptions.dart'
     show
         BadCertificateException,
@@ -579,6 +582,9 @@ class ConnectionSettings extends SessionSettings {
   /// [ConnectionSettings.sslMode] should be set to [SslMode.verifyFull], as
   /// this package will allow other certificates or insecure connections
   /// otherwise.
+  ///
+  /// Can't be set together with [connector]. Setting either one for a
+  /// [Pool] call drops the pool's [securityContext] and [connector].
   final SecurityContext? securityContext;
 
   /// An optional [StreamChannelTransformer] sitting behind the postgres client
@@ -621,6 +627,16 @@ class ConnectionSettings extends SessionSettings {
   /// It has no effect on Unix-domain socket connections.
   final KeepAliveSettings? keepAlive;
 
+  /// The connector that opens the socket of each connection, in place of
+  /// this package's connect and TLS upgrade.
+  ///
+  /// For example, a connector can run TLS natively or connect through a
+  /// tunnel. See [SocketConnectorContext] for what it has to do.
+  ///
+  /// Can't be set together with [securityContext]. Setting either one for a
+  /// [Pool] call drops the pool's [securityContext] and [connector].
+  final SocketConnector? connector;
+
   const ConnectionSettings({
     this.applicationName,
     this.timeZone,
@@ -632,6 +648,7 @@ class ConnectionSettings extends SessionSettings {
     this.securityContext,
     this.onOpen,
     this.keepAlive,
+    this.connector,
     super.connectTimeout,
     super.queryTimeout,
     super.queryMode,

@@ -53,6 +53,7 @@ class PoolSettings extends ConnectionSettings {
     super.connectTimeout,
     super.sslMode,
     super.securityContext,
+    super.connector,
     super.encoding,
     super.timeZone,
     super.replicationMode,
