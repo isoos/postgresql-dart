@@ -73,6 +73,7 @@ class _ScramSha256Authenticator {
   String? _serverNonce;
   String? _salt;
   int? _iterations;
+  List<int>? _saltedPassword;
   String? _authMessage;
 
   _ScramSha256Authenticator({required this.username, required this.password});
@@ -122,8 +123,9 @@ class _ScramSha256Authenticator {
     _authMessage =
         '$_clientFirstMessageBare,$serverFirstMessage,$clientFinalMessageWithoutProof';
 
-    // Calculate client proof
-    final saltedPassword = _hi(
+    // Calculate client proof. The salted password is kept: verifying the
+    // server signature needs it again, and deriving it is the expensive part.
+    final saltedPassword = _saltedPassword = _hi(
       utf8.encode(password),
       base64.decode(_salt!),
       _iterations!,
@@ -162,13 +164,7 @@ class _ScramSha256Authenticator {
     }
 
     // Calculate expected server signature
-    final saltedPassword = _hi(
-      utf8.encode(password),
-      base64.decode(_salt!),
-      _iterations!,
-    );
-
-    final serverKey = _hmac(saltedPassword, utf8.encode('Server Key'));
+    final serverKey = _hmac(_saltedPassword!, utf8.encode('Server Key'));
     final serverSignature = _hmac(serverKey, utf8.encode(_authMessage!));
 
     // Verify server signature (constant-time to avoid leaking timing
@@ -213,14 +209,16 @@ class _ScramSha256Authenticator {
 
   /// PBKDF2 (Hi function): HMAC iterated i times
   List<int> _hi(List<int> password, List<int> salt, int iterations) {
+    // The key is the same in every iteration, so one Hmac serves them all.
+    final hmacSha256 = Hmac(sha256, password);
+
     // First iteration: HMAC(password, salt + INT(1))
-    final saltWithCount = [...salt, 0, 0, 0, 1];
-    var u = _hmac(password, saltWithCount);
+    var u = hmacSha256.convert([...salt, 0, 0, 0, 1]).bytes;
     final result = List<int>.from(u);
 
     // Remaining iterations
     for (var i = 1; i < iterations; i++) {
-      u = _hmac(password, u);
+      u = hmacSha256.convert(u).bytes;
       for (var j = 0; j < result.length; j++) {
         result[j] ^= u[j];
       }
