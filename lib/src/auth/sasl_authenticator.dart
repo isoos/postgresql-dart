@@ -9,6 +9,7 @@ import '../protocol/buffer.dart';
 import '../protocol/messages/client_messages.dart';
 import '../protocol/messages/server_messages.dart';
 import 'auth.dart';
+import 'pbkdf2.dart';
 
 final _random = Random.secure();
 
@@ -73,6 +74,7 @@ class _ScramSha256Authenticator {
   String? _serverNonce;
   String? _salt;
   int? _iterations;
+  Uint8List? _saltedPassword;
   String? _authMessage;
 
   _ScramSha256Authenticator({required this.username, required this.password});
@@ -122,8 +124,9 @@ class _ScramSha256Authenticator {
     _authMessage =
         '$_clientFirstMessageBare,$serverFirstMessage,$clientFinalMessageWithoutProof';
 
-    // Calculate client proof
-    final saltedPassword = _hi(
+    // Calculate client proof. The salted password is kept: verifying the
+    // server signature needs it again, and deriving it is the expensive part.
+    final saltedPassword = _saltedPassword = pbkdf2HmacSha256(
       utf8.encode(password),
       base64.decode(_salt!),
       _iterations!,
@@ -162,13 +165,7 @@ class _ScramSha256Authenticator {
     }
 
     // Calculate expected server signature
-    final saltedPassword = _hi(
-      utf8.encode(password),
-      base64.decode(_salt!),
-      _iterations!,
-    );
-
-    final serverKey = _hmac(saltedPassword, utf8.encode('Server Key'));
+    final serverKey = _hmac(_saltedPassword!, utf8.encode('Server Key'));
     final serverSignature = _hmac(serverKey, utf8.encode(_authMessage!));
 
     // Verify server signature (constant-time to avoid leaking timing
@@ -209,24 +206,6 @@ class _ScramSha256Authenticator {
   List<int> _hmac(List<int> key, List<int> message) {
     final hmacSha256 = Hmac(sha256, key);
     return hmacSha256.convert(message).bytes;
-  }
-
-  /// PBKDF2 (Hi function): HMAC iterated i times
-  List<int> _hi(List<int> password, List<int> salt, int iterations) {
-    // First iteration: HMAC(password, salt + INT(1))
-    final saltWithCount = [...salt, 0, 0, 0, 1];
-    var u = _hmac(password, saltWithCount);
-    final result = List<int>.from(u);
-
-    // Remaining iterations
-    for (var i = 1; i < iterations; i++) {
-      u = _hmac(password, u);
-      for (var j = 0; j < result.length; j++) {
-        result[j] ^= u[j];
-      }
-    }
-
-    return result;
   }
 }
 
