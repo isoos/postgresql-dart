@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.7.2
+
+- Faster SCRAM-SHA-256 authentication: the salted password is derived once per connection (instead of twice) by a dedicated PBKDF2-HMAC-SHA256 implementation, which takes about a third of the time of the previous `Hmac`-per-iteration loop.
+
 ## 3.7.1
 
 - Fix a leaked socket when the server accepts TLS but never completes the handshake: the TLS upgrade now runs over a `RawSocket` that the driver closes at the `connectTimeout` deadline.
