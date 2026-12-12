@@ -376,6 +376,36 @@ void main() {
       expect(row[1] is UndecodedBytes, isTrue);
       expect((row[1] as UndecodedBytes).asString, 'flutter');
     });
+
+    test('decode enum labels with an OID-specific codec', () async {
+      final setup = await server.newConnection();
+      addTearDown(setup.close);
+      await setup.execute(
+        "CREATE TYPE public.order_status AS ENUM ('pending', 'shipped')",
+      );
+
+      // PostgreSQL assigns the type OID when the enum is created.
+      final lookup = await setup.execute(
+        "SELECT 'public.order_status'::regtype::oid::bigint",
+      );
+      final oid = lookup.single.single as int;
+      final connection = await Connection.open(
+        await server.endpoint(),
+        settings: ConnectionSettings(
+          typeRegistry: TypeRegistry(codecs: {oid: _EnumLabelCodec()}),
+        ),
+      );
+      addTearDown(connection.close);
+
+      final result = await connection.execute(
+        r'SELECT $1::public.order_status AS status, NULL::public.order_status AS missing',
+        parameters: ['shipped'],
+      );
+      expect(result.single.toColumnMap(), {
+        'status': 'shipped',
+        'missing': null,
+      });
+    });
   });
 
   withPostgresServer('sql null', (server) {
@@ -394,4 +424,17 @@ void main() {
       expect(row.isSqlNull(3), isFalse);
     });
   });
+}
+
+// PostgreSQL sends a scalar enum as its label, even in binary format.
+class _EnumLabelCodec extends Codec {
+  @override
+  String? decode(EncodedValue input, CodecContext context) {
+    final bytes = input.bytes;
+    return bytes == null ? null : context.encoding.decode(bytes);
+  }
+
+  // Let the driver use its standard text encoder for string parameters.
+  @override
+  EncodedValue? encode(TypedValue input, CodecContext context) => null;
 }
