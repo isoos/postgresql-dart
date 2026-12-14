@@ -23,7 +23,7 @@ class PoolImplementation<L> implements Pool<L> {
 
   final _connections = <_PoolConnection>[];
   // Connect attempts that the pool gave up waiting for (see
-  // `_openConnection`) but that are still resolving in the background -
+  // `_selectOrCreate`) but that are still resolving in the background -
   // `close()` needs to wait for these too, since they aren't in
   // `_connections` and nothing else would ever await their cleanup.
   final _pendingLateConnects = <Future<void>>{};
@@ -52,10 +52,10 @@ class PoolImplementation<L> implements Pool<L> {
     // `_connections` yet - invisible to the snapshot below unless we wait
     // for it here. `_connectLock` serializes connection creation, so
     // acquiring and releasing it once guarantees any such in-flight creation
-    // has either finished (and added itself to `_connections` or closed itself
-    // if `_closing`), bailed out (since `_selectOrCreate` itself checks
-    // `_closing`), or - if it exceeded the pool's `connectTimeout` - registered
-    // itself in `_pendingLateConnects` before releasing the lock.
+    // has either finished (and added itself to `_connections`), bailed out
+    // (since `_selectOrCreate` itself checks `_closing`), or - if it had
+    // already timed out from the pool's perspective - registered itself in
+    // `_pendingLateConnects` before releasing the lock.
     await _connectLock.withResource(() {});
     await Future.wait([..._pendingLateConnects]);
 
@@ -194,9 +194,10 @@ class PoolImplementation<L> implements Pool<L> {
       final selection = await _selector(context);
 
       // Find an existing connection that is currently unused, or open another
-      // one. Only the time left over from the semaphore wait and endpoint
-      // selection above is available here - otherwise this call could wait up
-      // to roughly twice the configured `connectTimeout` before failing.
+      // one. Waiting and session reuse share the remaining `connectTimeout`
+      // budget; once a new handshake starts, it gets a full `connectTimeout`
+      // (so opening a connection can take up to roughly twice `connectTimeout`
+      // in total).
       connection = await _selectOrCreate(
         selection.endpoint,
         ResolvedConnectionSettings(settings, _settings),
@@ -262,191 +263,85 @@ class PoolImplementation<L> implements Pool<L> {
       return remaining;
     }
 
-    Future<_PoolConnection?> prepareForReuse(
-      _PoolConnection candidate,
-      Duration timeout,
-    ) async {
+    if (_closing) {
+      throw PgException('The pool is closing, cannot open a connection.');
+    }
+    var remaining = requireRemainingTimeout();
+    final oldc = _connections.firstWhereOrNull(
+      (c) => c._mayReuse(endpoint, settings),
+    );
+    if (oldc != null) {
+      // NOTE: It is important to update the _isInUse flag here, otherwise
+      //       race conditions may create conflicts.
+      oldc._isInUse = true;
       try {
-        if (await candidate._tryPrepareForReuse(timeout)) {
-          return candidate;
+        if (await oldc._tryPrepareForReuse(remaining)) {
+          return oldc;
         }
       } on _PrepareTimedOut {
-        await candidate._dispose(force: true);
+        await oldc._dispose(force: true);
         throw TimeoutException(
           'Failed to acquire connection.',
           _settings.connectTimeout,
         );
       }
-      await candidate._dispose(force: true);
-      return null;
+      await oldc._dispose(force: true);
+      remaining = requireRemainingTimeout();
     }
 
-    while (true) {
+    return await _connectLock.withRequestTimeout(timeout: remaining, (_) async {
       if (_closing) {
         throw PgException('The pool is closing, cannot open a connection.');
       }
-      var remaining = requireRemainingTimeout();
-      final oldc = _connections.firstWhereOrNull(
-        (c) => c._mayReuse(endpoint, settings),
-      );
-      if (oldc != null) {
-        // NOTE: It is important to update the _isInUse flag here, otherwise
-        //       race conditions may create conflicts.
-        oldc._isInUse = true;
-        final ready = await prepareForReuse(oldc, remaining);
-        if (ready != null) {
-          return ready;
+      requireRemainingTimeout();
+      while (_connections.length >= _maxConnectionCount) {
+        final candidates = _connections
+            .where((c) => c._isInUse == false)
+            .toList();
+        if (candidates.isEmpty) {
+          throw StateError('The pool should not be in this state.');
         }
-        continue;
-      }
-
-      final connectResource = await _connectLock.requestWithTimeout(remaining);
-      var connectLockOwned = true;
-      _PoolConnection? reused;
-      try {
-        if (_closing) {
-          throw PgException('The pool is closing, cannot open a connection.');
-        }
-        remaining = requireRemainingTimeout();
-        // A connection may have been returned or finished opening in the
-        // background while waiting for `_connectLock`.
-        reused = _connections.firstWhereOrNull(
-          (c) => c._mayReuse(endpoint, settings),
+        final selected = candidates.reduce(
+          (a, b) => a._lastReturned.isBefore(b._lastReturned) ? a : b,
         );
-        if (reused != null) {
-          reused._isInUse = true;
-        } else {
-          while (_connections.length >= _maxConnectionCount) {
-            final candidates = _connections
-                .where((c) => c._isInUse == false)
-                .toList();
-            if (candidates.isEmpty) {
-              throw StateError('The pool should not be in this state.');
-            }
-            final selected = candidates.reduce(
-              (a, b) => a._lastReturned.isBefore(b._lastReturned) ? a : b,
-            );
-            await selected._dispose();
-          }
-          if (_closing) {
-            throw PgException('The pool is closing, cannot open a connection.');
-          }
-
-          final remainingForConnect = requireRemainingTimeout();
-          // `_openConnection` takes ownership of `connectResource` and releases
-          // it once the connect attempt finishes or exceeds the pool's
-          // `connectTimeout`.
-          connectLockOwned = false;
-          return await _openConnection(
-            endpoint,
-            settings,
-            connectResource,
-            remainingForConnect,
-          );
-        }
-      } finally {
-        if (connectLockOwned) {
-          connectResource.release();
-        }
+        await selected._dispose();
       }
 
-      final ready = await prepareForReuse(reused, remaining);
-      if (ready != null) {
-        return ready;
-      }
-    }
-  }
-
-  /// Opens a connection while holding [connectResource] for up to the pool's
-  /// `connectTimeout`, waiting at most [callerTimeout] for the current caller.
-  ///
-  /// When [callerTimeout] expires first (for example after most of the budget
-  /// was spent waiting on [_semaphore]), the handshake continues in the
-  /// background while holding [connectResource] so queued callers do not start
-  /// duplicate handshakes. A connection that finishes within the pool's
-  /// `connectTimeout` is kept idle in [_connections] for subsequent callers, or
-  /// closed if the pool is closing or the connection is unusable.
-  Future<_PoolConnection> _openConnection(
-    Endpoint endpoint,
-    ResolvedConnectionSettings settings,
-    pool.PoolResource connectResource,
-    Duration callerTimeout,
-  ) async {
-    final callerCompleter = Completer<_PoolConnection>();
-
-    unawaited(() async {
-      Timer? callerTimer;
-      try {
-        callerTimer = Timer(callerTimeout, () {
-          if (!callerCompleter.isCompleted) {
-            callerCompleter.completeError(const _ConnectTimedOut());
-          }
-        });
-        final connectFuture = PgConnectionImplementation.connect(
-          endpoint,
-          connectionSettings: settings,
-        );
-        final PgConnectionImplementation connection;
-        try {
-          connection = await connectFuture.timeout(
-            _settings.connectTimeout,
-            onTimeout: () => throw const _ConnectTimedOut(),
-          );
-        } on _ConnectTimedOut {
-          // `.timeout()` doesn't cancel `connectFuture` - if it later
-          // succeeds anyway, close the resulting connection instead of
-          // leaking its socket (it was never added to `_connections`, so
-          // nothing else would ever close it). Track it in
-          // `_pendingLateConnects` so `close()` can wait for this cleanup
-          // too, instead of potentially returning before it's done.
-          late final Future<void> cleanup;
-          cleanup = connectFuture
-              .then((c) => c.close(force: true))
-              .catchError((_) {})
-              .whenComplete(() => _pendingLateConnects.remove(cleanup));
-          _pendingLateConnects.add(cleanup);
-          if (!callerCompleter.isCompleted) {
-            callerCompleter.completeError(const _ConnectTimedOut());
-          }
-          return;
-        }
-
-        if (!callerCompleter.isCompleted) {
-          final newc = _PoolConnection(this, endpoint, settings, connection);
-          newc._isInUse = true;
-          // NOTE: It is important to update _connections list after the isInUse
-          //       flag is set, otherwise race conditions may create conflicts
-          //       or pool close may miss the connection.
-          _connections.add(newc);
-          callerCompleter.complete(newc);
-        } else if (!_closing &&
-            connection.isOpen &&
-            !connection.isNotIdle &&
-            _connections.length < _maxConnectionCount) {
-          _connections.add(
-            _PoolConnection(this, endpoint, settings, connection),
-          );
-        } else {
-          await connection.close(force: true);
-        }
-      } on Object catch (e, st) {
-        if (!callerCompleter.isCompleted) {
-          callerCompleter.completeError(e, st);
-        }
-      } finally {
-        callerTimer?.cancel();
-        connectResource.release();
-      }
-    }());
-
-    try {
-      return await callerCompleter.future;
-    } on _ConnectTimedOut {
-      throw TimeoutException(
-        'Failed to acquire connection.',
-        _settings.connectTimeout,
+      requireRemainingTimeout();
+      final connectFuture = PgConnectionImplementation.connect(
+        endpoint,
+        connectionSettings: settings,
       );
-    }
+      final PgConnectionImplementation connection;
+      try {
+        // Give the handshake the full pool `connectTimeout` rather than the
+        // leftover wait budget, so a nearly exhausted waiter does not abort
+        // and discard a healthy connection and leave the pool slot empty.
+        connection = await connectFuture.timeout(_settings.connectTimeout);
+      } on TimeoutException {
+        // `.timeout()` doesn't cancel `connectFuture` - if it later
+        // succeeds anyway, close the resulting connection instead of
+        // leaking its socket (it was never added to `_connections`, so
+        // nothing else would ever close it). Track it in
+        // `_pendingLateConnects` so `close()` can wait for this cleanup
+        // too, instead of potentially returning before it's done.
+        late final Future<void> cleanup;
+        cleanup = connectFuture
+            .then((c) => c.close(force: true))
+            .catchError((_) {})
+            .whenComplete(() => _pendingLateConnects.remove(cleanup));
+        _pendingLateConnects.add(cleanup);
+        rethrow;
+      }
+
+      final newc = _PoolConnection(this, endpoint, settings, connection);
+      newc._isInUse = true;
+      // NOTE: It is important to update _connections list after the isInUse
+      //       flag is set, otherwise race conditions may create conflicts or
+      //       pool close may miss the connection.
+      _connections.add(newc);
+      return newc;
+    });
   }
 }
 
@@ -628,10 +523,4 @@ class _PoolStatement implements Statement {
 /// Signals that [_PoolConnection._tryPrepareForReuse] hit its timeout budget.
 final class _PrepareTimedOut implements Exception {
   const _PrepareTimedOut();
-}
-
-/// Signals that a caller or connect attempt in [PoolImplementation._openConnection]
-/// hit its timeout budget.
-final class _ConnectTimedOut implements Exception {
-  const _ConnectTimedOut();
 }
