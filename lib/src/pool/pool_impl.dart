@@ -22,10 +22,8 @@ class PoolImplementation<L> implements Pool<L> {
   final ResolvedPoolSettings _settings;
 
   final _connections = <_PoolConnection>[];
-  // Connect attempts that the pool gave up waiting for (see
-  // `_selectOrCreate`) but that are still resolving in the background -
-  // `close()` needs to wait for these too, since they aren't in
-  // `_connections` and nothing else would ever await their cleanup.
+  // Connect attempts that timed out but may still complete in the background
+  // (see `_selectOrCreate`); `close()` waits for them to be closed.
   final _pendingLateConnects = <Future<void>>{};
   late final _maxConnectionCount = _settings.maxConnectionCount;
   late final _semaphore = pool.Pool(_maxConnectionCount);
@@ -46,16 +44,11 @@ class PoolImplementation<L> implements Pool<L> {
     _closing = true;
     final semaphoreFuture = _semaphore.close();
 
-    // A `withConnection` call that already acquired a semaphore permit
-    // before `_closing` was set may still be inside `_selectOrCreate`,
-    // creating a brand new connection that hasn't been added to
-    // `_connections` yet - invisible to the snapshot below unless we wait
-    // for it here. `_connectLock` serializes connection creation, so
-    // acquiring and releasing it once guarantees any such in-flight creation
-    // has either finished (and added itself to `_connections`), bailed out
-    // (since `_selectOrCreate` itself checks `_closing`), or - if it had
-    // already timed out from the pool's perspective - registered itself in
-    // `_pendingLateConnects` before releasing the lock.
+    // A call that acquired a permit before `_closing` was set may still be
+    // connecting, and its connection isn't in `_connections` yet. Creation
+    // holds `_connectLock` until the connection is added or the attempt timed
+    // out (and was registered in `_pendingLateConnects`), so acquiring the lock
+    // once waits for that - up to `connectTimeout` if the server is slow.
     await _connectLock.withResource(() {});
     await Future.wait([..._pendingLateConnects]);
 
@@ -194,11 +187,9 @@ class PoolImplementation<L> implements Pool<L> {
       final context = EndpointSelectorContext(locality: locality);
       final selection = await _selector(context);
 
-      // Find an existing connection that is currently unused, or open another
-      // one. Waiting and session reuse share the remaining `connectTimeout`
-      // budget; once a new handshake starts, it gets a full `connectTimeout`
-      // (so opening a connection can take up to roughly twice `connectTimeout`
-      // in total).
+      // Reuse an idle connection or open a new one. Waiting and reuse share
+      // the `connectTimeout` budget; a new handshake gets a full
+      // `connectTimeout` of its own (up to ~2x in total).
       connection = await _selectOrCreate(
         selection.endpoint,
         resolved,
@@ -313,27 +304,25 @@ class PoolImplementation<L> implements Pool<L> {
         endpoint,
         connectionSettings: settings,
       );
-      final PgConnectionImplementation connection;
-      try {
-        // Give the handshake the full pool `connectTimeout` rather than the
-        // leftover wait budget, so a nearly exhausted waiter does not abort
-        // and discard a healthy connection and leave the pool slot empty.
-        connection = await connectFuture.timeout(settings.connectTimeout);
-      } on TimeoutException {
-        // `.timeout()` doesn't cancel `connectFuture` - if it later
-        // succeeds anyway, close the resulting connection instead of
-        // leaking its socket (it was never added to `_connections`, so
-        // nothing else would ever close it). Track it in
-        // `_pendingLateConnects` so `close()` can wait for this cleanup
-        // too, instead of potentially returning before it's done.
-        late final Future<void> cleanup;
-        cleanup = connectFuture
-            .then((c) => c.close(force: true))
-            .catchError((_) {})
-            .whenComplete(() => _pendingLateConnects.remove(cleanup));
-        _pendingLateConnects.add(cleanup);
-        rethrow;
-      }
+      // Full `connectTimeout`, not the leftover wait budget, so a nearly
+      // exhausted waiter doesn't discard a healthy handshake.
+      final connection = await connectFuture.timeout(
+        settings.connectTimeout,
+        onTimeout: () {
+          // `.timeout()` doesn't cancel `connectFuture`: close the connection
+          // if it succeeds later, and track the cleanup for `close()`.
+          late final Future<void> cleanup;
+          cleanup = connectFuture
+              .then((c) => c.close(force: true))
+              .catchError((_) {})
+              .whenComplete(() => _pendingLateConnects.remove(cleanup));
+          _pendingLateConnects.add(cleanup);
+          throw TimeoutException(
+            'Failed to acquire connection.',
+            settings.connectTimeout,
+          );
+        },
+      );
 
       final newc = _PoolConnection(this, endpoint, settings, connection);
       newc._isInUse = true;
