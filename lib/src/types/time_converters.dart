@@ -25,7 +25,11 @@ DateTime dateTimeFromDaysSinceY2k(int daysSinceY2K) {
 }
 
 int dateTimeToDaysSinceY2k(DateTime time) {
-  return time.toUtc().difference(_y2k).inDays;
+  // Drop the time of day first: `Duration.inDays` truncates toward zero, so
+  // a time of day before 2000 (a negative duration) would round up to the
+  // next day.
+  final utc = time.toUtc();
+  return DateTime.utc(utc.year, utc.month, utc.day).difference(_y2k).inDays;
 }
 
 /// Binary sentinels for `timestamp`/`timestamptz`/`date` `infinity` values.

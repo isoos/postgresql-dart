@@ -174,6 +174,17 @@ void main() {
       ], expectedDartType: 'List<DateTime?>');
     });
 
+    test('date with a time of day keeps its calendar day', () async {
+      final rs = await conn.execute(
+        Sql(r'SELECT $1::text, $2::text', types: [Type.date, Type.dateArray]),
+        parameters: [
+          DateTime.utc(1985, 6, 1, 10, 30),
+          [DateTime.utc(1999, 12, 31, 12), DateTime.utc(2024, 3, 15, 18, 30)],
+        ],
+      );
+      expect(rs.single, ['1985-06-01', '{1999-12-31,2024-03-15}']);
+    });
+
     test('timestamp', () async {
       await expectReversible('timestamp', [
         null,

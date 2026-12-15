@@ -5,6 +5,7 @@
 - Faster SCRAM-SHA-256 authentication: the salted password is derived once per connection, with a single `Hmac` object for all iterations.
 - Pool: honor a resolved (per-call) `connectTimeout` when acquiring a connection.
 - Pool: a new connection's handshake gets the full `connectTimeout` rather than the leftover wait budget.
+- Fix a `date` (or `date[]`) parameter being stored a day late when its `DateTime` is before 2000 and is not at UTC midnight. For example, `DateTime.utc(1985, 6, 1, 10, 30)` was stored as `1985-06-02`. The day is now counted from the UTC calendar date, as it already was for later dates. The `DateTime` is still converted to UTC first, so a local midnight east of UTC now maps to the previous day before 2000 too, as it does after 2000.
 
 ## 3.7.1
 
