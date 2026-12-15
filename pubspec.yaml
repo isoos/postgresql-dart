@@ -1,6 +1,6 @@
 name: postgres
 description: PostgreSQL database driver. Supports binary protocol, connection pooling and statement reuse.
-version: 3.7.2
+version: 3.7.3
 homepage: https://github.com/isoos/postgresql-dart
 topics:
   - sql
