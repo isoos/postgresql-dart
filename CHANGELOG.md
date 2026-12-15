@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.7.3
+
+- Fix a `date` (or `date[]`) parameter before 2000 with a time of day being stored a day late.
+
 ## 3.7.2
 
 - Faster SCRAM-SHA-256 authentication: the salted password is derived once per connection, with a single `Hmac` object for all iterations.
