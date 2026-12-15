@@ -1111,7 +1111,7 @@ void main() {
       final tzOffsetDelimiter =
           '${tz.isNegative ? '-' : '+'}'
           '${tz.abs().inHours.toString().padLeft(2, '0')}'
-          ':${(tz.inSeconds % 60).toString().padLeft(2, '0')}';
+          ':${(tz.abs().inMinutes % 60).toString().padLeft(2, '0')}';
 
       final pairs = {
         '2001-02-03T00:00:00.000$tzOffsetDelimiter': DateTime(
