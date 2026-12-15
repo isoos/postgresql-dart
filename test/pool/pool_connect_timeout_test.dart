@@ -75,7 +75,7 @@ void main() {
         settings: PoolSettings(
           maxConnectionCount: 1,
           sslMode: SslMode.disable,
-          connectTimeout: Duration(milliseconds: 100),
+          connectTimeout: Duration(milliseconds: 1000),
         ),
       );
       addTearDown(() => pool.close(force: true));
@@ -86,7 +86,7 @@ void main() {
       expect(proxy.connectCount(), 1);
 
       // Exhaust the entire connectTimeout inside the selector.
-      selectorDelay = Duration(milliseconds: 150);
+      selectorDelay = Duration(milliseconds: 1500);
       try {
         await pool.execute('SELECT 1');
         fail('expected a TimeoutException');
@@ -113,7 +113,7 @@ void main() {
         settings: PoolSettings(
           maxConnectionCount: 1,
           sslMode: SslMode.disable,
-          connectTimeout: Duration(milliseconds: 80),
+          connectTimeout: Duration(milliseconds: 1000),
         ),
       );
       addTearDown(() => pool.close(force: true));
@@ -135,7 +135,7 @@ void main() {
       // connectTimeout, then release the holder so the semaphore resolves
       // via microtask before the timeout timer fires.
       final stall = Stopwatch()..start();
-      while (stall.elapsedMilliseconds < 120) {}
+      while (stall.elapsedMilliseconds < 1200) {}
       releaseHolder.complete();
       await holderFuture;
 
@@ -161,10 +161,10 @@ void main() {
         settings: PoolSettings(
           maxConnectionCount: 1,
           sslMode: SslMode.disable,
-          connectTimeout: Duration(milliseconds: 150),
+          connectTimeout: Duration(milliseconds: 1000),
           onOpen: (c) async {
             if (slowOnOpen) {
-              await Future<void>.delayed(Duration(milliseconds: 350));
+              await Future<void>.delayed(Duration(milliseconds: 1500));
             }
           },
         ),
