@@ -107,6 +107,8 @@ class ResolvedConnectionSettings extends ResolvedSessionSettings
   final Future<void> Function(Connection connection)? onOpen;
   @override
   final KeepAliveSettings keepAlive;
+  @override
+  final Connector connector;
 
   ResolvedConnectionSettings(
     ConnectionSettings? super.settings,
@@ -126,7 +128,11 @@ class ResolvedConnectionSettings extends ResolvedSessionSettings
       typeRegistry =
           settings?.typeRegistry ?? fallback?.typeRegistry ?? TypeRegistry(),
       onOpen = settings?.onOpen ?? fallback?.onOpen,
-      keepAlive = _resolveKeepAlive(settings?.keepAlive, fallback?.keepAlive);
+      keepAlive = _resolveKeepAlive(settings?.keepAlive, fallback?.keepAlive),
+      connector =
+          settings?.connector ??
+          fallback?.connector ??
+          const BaseConnector().call;
 
   bool isMatchingConnection(ResolvedConnectionSettings other) {
     // `onOpen` deliberately isn't compared: it only runs once, when a
@@ -143,7 +149,8 @@ class ResolvedConnectionSettings extends ResolvedSessionSettings
         transformer == other.transformer &&
         replicationMode == other.replicationMode &&
         typeRegistry == other.typeRegistry &&
-        keepAlive == other.keepAlive;
+        keepAlive == other.keepAlive &&
+        connector == other.connector;
   }
 }
 
