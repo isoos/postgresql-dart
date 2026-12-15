@@ -2,7 +2,9 @@
 
 ## 3.7.2
 
-- Faster SCRAM-SHA-256 authentication: the salted password is derived once per connection (instead of twice), with a single `Hmac` object for all iterations.
+- Faster SCRAM-SHA-256 authentication: the salted password is derived once per connection, with a single `Hmac` object for all iterations.
+- Pool: honor a resolved (per-call) `connectTimeout` when acquiring a connection.
+- Pool: a new connection's handshake gets the full `connectTimeout` rather than the leftover wait budget.
 
 ## 3.7.1
 
