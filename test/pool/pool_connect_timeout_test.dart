@@ -230,5 +230,43 @@ void main() {
       ]);
       expect(proxy.connectCount(), 1);
     });
+
+    test('per-call connectTimeout overrides the pool setting', () async {
+      final proxy = await startCountingProxy(
+        connectDelay: Duration(milliseconds: 800),
+      );
+      final pool = Pool.withEndpoints(
+        [proxy.endpoint],
+        settings: PoolSettings(
+          maxConnectionCount: 1,
+          sslMode: SslMode.disable,
+          connectTimeout: Duration(seconds: 10),
+        ),
+      );
+      addTearDown(() => pool.close(force: true));
+
+      // The handshake takes ~800ms: too long for the 300ms per-call timeout,
+      // well within the pool's 10s.
+      final sw = Stopwatch()..start();
+      await expectLater(
+        pool.withConnection(
+          (c) => c.execute('SELECT 1'),
+          settings: ConnectionSettings(
+            connectTimeout: Duration(milliseconds: 300),
+          ),
+        ),
+        throwsA(
+          isA<TimeoutException>().having(
+            (e) => e.duration,
+            'duration',
+            Duration(milliseconds: 300),
+          ),
+        ),
+      );
+      expect(sw.elapsed, lessThan(Duration(seconds: 5)));
+      // Let the proxy's delayed upstream connect finish before the server goes
+      // away.
+      await Future<void>.delayed(Duration(milliseconds: 700));
+    });
   });
 }

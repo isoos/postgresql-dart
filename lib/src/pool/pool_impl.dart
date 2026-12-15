@@ -183,8 +183,9 @@ class PoolImplementation<L> implements Pool<L> {
     L? locality,
   }) async {
     final connectSw = Stopwatch()..start();
+    final resolved = ResolvedConnectionSettings(settings, _settings);
     final resource = await _semaphore.requestWithTimeout(
-      _settings.connectTimeout,
+      resolved.connectTimeout,
     );
     _PoolConnection? connection;
     bool reuse = true;
@@ -200,7 +201,7 @@ class PoolImplementation<L> implements Pool<L> {
       // in total).
       connection = await _selectOrCreate(
         selection.endpoint,
-        ResolvedConnectionSettings(settings, _settings),
+        resolved,
         connectSw,
       );
 
@@ -253,11 +254,11 @@ class PoolImplementation<L> implements Pool<L> {
     Stopwatch connectSw,
   ) async {
     Duration requireRemainingTimeout() {
-      final remaining = _settings.connectTimeout - connectSw.elapsed;
+      final remaining = settings.connectTimeout - connectSw.elapsed;
       if (remaining <= Duration.zero) {
         throw TimeoutException(
           'Failed to acquire connection.',
-          _settings.connectTimeout,
+          settings.connectTimeout,
         );
       }
       return remaining;
@@ -282,7 +283,7 @@ class PoolImplementation<L> implements Pool<L> {
         await oldc._dispose(force: true);
         throw TimeoutException(
           'Failed to acquire connection.',
-          _settings.connectTimeout,
+          settings.connectTimeout,
         );
       }
       await oldc._dispose(force: true);
@@ -317,7 +318,7 @@ class PoolImplementation<L> implements Pool<L> {
         // Give the handshake the full pool `connectTimeout` rather than the
         // leftover wait budget, so a nearly exhausted waiter does not abort
         // and discard a healthy connection and leave the pool slot empty.
-        connection = await connectFuture.timeout(_settings.connectTimeout);
+        connection = await connectFuture.timeout(settings.connectTimeout);
       } on TimeoutException {
         // `.timeout()` doesn't cancel `connectFuture` - if it later
         // succeeds anyway, close the resulting connection instead of
