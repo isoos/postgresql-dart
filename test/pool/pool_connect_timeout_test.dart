@@ -11,7 +11,7 @@ void main() {
     /// Starts a pass-through TCP proxy to [server] and tracks how many
     /// connections the pool opens.
     Future<({Endpoint endpoint, int Function() connectCount})>
-    startCountingProxy() async {
+    startCountingProxy({Duration connectDelay = Duration.zero}) async {
       final serverSocket = await ServerSocket.bind(
         InternetAddress.loopbackIPv4,
         0,
@@ -28,6 +28,9 @@ void main() {
       serverSocket.listen((client) async {
         count++;
         openSockets.add(client);
+        if (connectDelay > Duration.zero) {
+          await Future<void>.delayed(connectDelay);
+        }
         final upstream = await Socket.connect(
           InternetAddress.loopbackIPv4,
           await server.port,
@@ -191,6 +194,79 @@ void main() {
         [1],
       ]);
       expect(proxy.connectCount(), 2);
+    });
+
+    test('new connection gets the full connectTimeout after most of the '
+        'budget is spent waiting', () async {
+      // 600ms selector + 600ms handshake exceeds the 1000ms connectTimeout in
+      // total, while each phase stays well within 1000ms on its own.
+      final proxy = await startCountingProxy(
+        connectDelay: Duration(milliseconds: 600),
+      );
+      var selectorDelay = Duration(milliseconds: 600);
+      final pool = Pool.withSelector(
+        (_) async {
+          if (selectorDelay > Duration.zero) {
+            await Future<void>.delayed(selectorDelay);
+          }
+          return EndpointSelection(endpoint: proxy.endpoint);
+        },
+        settings: PoolSettings(
+          maxConnectionCount: 1,
+          sslMode: SslMode.disable,
+          connectTimeout: Duration(milliseconds: 1000),
+        ),
+      );
+      addTearDown(() => pool.close(force: true));
+
+      expect(await pool.execute('SELECT 1'), [
+        [1],
+      ]);
+      expect(proxy.connectCount(), 1);
+
+      selectorDelay = Duration.zero;
+      expect(await pool.execute('SELECT 1'), [
+        [1],
+      ]);
+      expect(proxy.connectCount(), 1);
+    });
+
+    test('per-call connectTimeout overrides the pool setting', () async {
+      final proxy = await startCountingProxy(
+        connectDelay: Duration(milliseconds: 800),
+      );
+      final pool = Pool.withEndpoints(
+        [proxy.endpoint],
+        settings: PoolSettings(
+          maxConnectionCount: 1,
+          sslMode: SslMode.disable,
+          connectTimeout: Duration(seconds: 10),
+        ),
+      );
+      addTearDown(() => pool.close(force: true));
+
+      // The handshake takes ~800ms: too long for the 300ms per-call timeout,
+      // well within the pool's 10s.
+      final sw = Stopwatch()..start();
+      await expectLater(
+        pool.withConnection(
+          (c) => c.execute('SELECT 1'),
+          settings: ConnectionSettings(
+            connectTimeout: Duration(milliseconds: 300),
+          ),
+        ),
+        throwsA(
+          isA<TimeoutException>().having(
+            (e) => e.duration,
+            'duration',
+            Duration(milliseconds: 300),
+          ),
+        ),
+      );
+      expect(sw.elapsed, lessThan(Duration(seconds: 5)));
+      // Let the proxy's delayed upstream connect finish before the server goes
+      // away.
+      await Future<void>.delayed(Duration(milliseconds: 700));
     });
   });
 }
