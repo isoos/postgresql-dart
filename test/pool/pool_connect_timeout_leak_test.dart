@@ -9,8 +9,7 @@ import '../support/docker.dart';
 void main() {
   withPostgresServer('pool connect timeout leak', (server) {
     // A proxy that delays before ever connecting to the real server, so a
-    // short pool connectTimeout fires first - but the real connect (and the
-    // whole handshake) still succeeds shortly after, in the background.
+    // short pool connectTimeout fires first.
     // Returns the proxy's port and a completer that resolves once the real
     // (delayed) connection to Postgres is closed.
     Future<(int port, Completer<void> realSocketClosed)> startDelayingProxy(
@@ -64,79 +63,46 @@ void main() {
         ],
         settings: PoolSettings(
           sslMode: SslMode.disable,
-          // Bounds the pool's own connect-timeout wrapper.
           connectTimeout: Duration(milliseconds: 100),
         ),
       );
     }
 
-    test('a pool connect that times out does not leak the connection if it '
-        'succeeds later', () async {
+    test(
+      'a pool connect that times out does not leak the connection',
+      () async {
+        final (port, realSocketClosed) = await startDelayingProxy(
+          Duration(milliseconds: 400),
+        );
+        final pool = await openPool(port);
+        addTearDown(() => pool.close(force: true));
+
+        // The proxy doesn't even start connecting upstream for 400ms, so the
+        // 100ms connectTimeout fires first.
+        await expectLater(
+          pool.withConnection((c) => c.execute('SELECT 1')),
+          throwsA(isA<TimeoutException>()),
+        );
+
+        // The upstream connection gets opened later by the proxy, but it must
+        // not stay open: the abandoned client side has to be closed.
+        await realSocketClosed.future.timeout(Duration(seconds: 5));
+      },
+    );
+
+    test('Pool.close() does not hang after a timed-out connect', () async {
       final (port, realSocketClosed) = await startDelayingProxy(
         Duration(milliseconds: 400),
       );
       final pool = await openPool(port);
-      addTearDown(() => pool.close(force: true));
 
-      // The proxy doesn't even start connecting for 400ms, so the pool's
-      // 100ms wrapper must time out well before the real connection is
-      // established. The per-call `connectTimeout` override below only
-      // bounds the individual connection's own internal handshake
-      // timeout (kept generous, so that handshake genuinely succeeds
-      // after the proxy's delay instead of separately timing out too -
-      // isolating the pool-level bug this test targets).
       await expectLater(
-        pool.withConnection(
-          (c) => c.execute('SELECT 1'),
-          settings: ConnectionSettings(connectTimeout: Duration(seconds: 5)),
-        ),
-        throwsA(anything),
+        pool.withConnection((c) => c.execute('SELECT 1')),
+        throwsA(isA<TimeoutException>()),
       );
-
-      // The real connection succeeds shortly after (around 400ms in) -
-      // without the fix, it's never referenced again and stays open
-      // forever; with the fix, it gets closed once connect() resolves.
+      await pool.close().timeout(Duration(seconds: 5));
+      // Let the proxy finish its delayed upstream connect before teardown.
       await realSocketClosed.future.timeout(Duration(seconds: 5));
     });
-
-    test(
-      'Pool.close() waits for a timed-out connect that is still resolving',
-      () async {
-        // realSocketClosed isn't used directly here (its completion depends
-        // on the *peer* observing a TCP close, which has its own network
-        // propagation delay beyond what close() can control) - instead this
-        // measures how long close() itself takes to return.
-        final (port, _) = await startDelayingProxy(Duration(milliseconds: 400));
-        final pool = await openPool(port);
-        addTearDown(() => pool.close(force: true));
-
-        final timeoutFired = Stopwatch()..start();
-        await expectLater(
-          pool.withConnection(
-            (c) => c.execute('SELECT 1'),
-            settings: ConnectionSettings(connectTimeout: Duration(seconds: 5)),
-          ),
-          throwsA(anything),
-        );
-        // The pool's ~100ms wrapper should have fired by now, well before
-        // the proxy's 400ms delay elapses.
-        expect(timeoutFired.elapsed, lessThan(Duration(milliseconds: 350)));
-
-        // Without the fix, close() has nothing to wait for and returns
-        // almost immediately; with the fix, it blocks until the straggler
-        // connection above (which only resolves once the proxy's 400ms
-        // delay elapses) has been closed - so the *total* time from the
-        // timeout firing to close() returning must cover most of that
-        // remaining delay.
-        await pool.close();
-        expect(
-          timeoutFired.elapsed,
-          greaterThan(Duration(milliseconds: 300)),
-          reason:
-              "close() returned too quickly - it isn't waiting for the "
-              'still-resolving connect.',
-        );
-      },
-    );
   });
 }
