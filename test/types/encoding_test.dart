@@ -1271,6 +1271,28 @@ void main() {
       expect(result, IntRange.empty());
     });
 
+    test('Decodes a negative numeric between -1 and 0 with its leading '
+        'zero', () {
+      final context = CodecContext.withDefaults();
+      Uint8List numericBytes(List<int> int16s) => Uint8List.fromList(
+        int16s.expand((v) => [(v >> 8) & 0xff, v & 0xff]).toList(),
+      );
+      // Postgres's wire format for these values: ndigits, weight, sign,
+      // dscale, then the base-10000 digits.
+      for (final (bytes, text) in [
+        (numericBytes([1, -1, 0x4000, 1, 5000]), '-0.5'),
+        (numericBytes([1, -1, 0x4000, 4, 1]), '-0.0001'),
+        (numericBytes([1, -2, 0x4000, 8, 1234]), '-0.00001234'),
+        (numericBytes([2, 0, 0x4000, 1, 1, 5000]), '-1.5'),
+        (numericBytes([1, -1, 0x0000, 1, 5000]), '0.5'),
+      ]) {
+        expect(
+          PostgresBinaryDecoder.convert(context, TypeOid.numeric, bytes),
+          text,
+        );
+      }
+    });
+
     Uint8List int32be(int value) =>
         (ByteData(4)..setInt32(0, value)).buffer.asUint8List();
     Uint8List concatInt32s(List<int> values) =>
