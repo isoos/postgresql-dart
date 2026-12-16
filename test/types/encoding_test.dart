@@ -1450,8 +1450,22 @@ void main() {
       }
     });
 
+    test('Encodes the limits of numeric in exponent notation', () {
+      expect(decode(encode('1e131071')), '1${'0' * 131071}');
+      expect(decode(encode('1e-16383')), '0.${'0' * 16382}1');
+    });
+
     test('Rejects malformed exponent notation', () {
-      for (final input in ['e5', '.e5', '1e', '1e5.5', '1e131073']) {
+      for (final input in [
+        'e5',
+        '.e5',
+        '1e',
+        '1e5.5',
+        '1e131072',
+        '1e131073',
+        '1e-16384',
+        '1e-32768',
+      ]) {
         expect(
           () => encode(input),
           throwsA(isA<FormatException>()),

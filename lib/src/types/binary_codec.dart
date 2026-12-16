@@ -35,6 +35,8 @@ final _hex = <String>[
 ];
 final _numericRegExp = RegExp(r'^(\d*)(\.\d*)?$');
 final _numericExponentRegExp = RegExp(r'^(\d*)(?:\.(\d*))?[eE]([+-]?\d+)$');
+const _maxNumericIntDigits = 131072;
+const _maxNumericScale = 16383;
 final _leadingZerosRegExp = RegExp('^0+');
 final _trailingZerosRegExp = RegExp(r'0+$');
 
@@ -880,13 +882,27 @@ class PostgresBinaryEncoder {
       return value;
     }
     final pointIndex = intDigits.length + exponent;
+    final String expanded;
     if (pointIndex <= 0) {
-      return '0.${'0' * -pointIndex}$digits';
+      expanded = '0.${'0' * -pointIndex}$digits';
+    } else if (pointIndex >= digits.length) {
+      expanded = digits.padRight(pointIndex, '0');
+    } else {
+      expanded =
+          '${digits.substring(0, pointIndex)}.${digits.substring(pointIndex)}';
     }
-    if (pointIndex >= digits.length) {
-      return digits.padRight(pointIndex, '0');
+    // The limits of the numeric type: past them Postgres reports an overflow,
+    // while the int16 weight and scale of the binary format would wrap.
+    final pointPosition = expanded.indexOf('.');
+    final intLength =
+        (pointPosition < 0 ? expanded : expanded.substring(0, pointPosition))
+            .replaceAll(_leadingZerosRegExp, '')
+            .length;
+    final scale = pointPosition < 0 ? 0 : expanded.length - pointPosition - 1;
+    if (intLength > _maxNumericIntDigits || scale > _maxNumericScale) {
+      return value;
     }
-    return '${digits.substring(0, pointIndex)}.${digits.substring(pointIndex)}';
+    return expanded;
   }
 
   Uint8List _encodeRange<T>(
