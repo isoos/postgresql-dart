@@ -1293,11 +1293,11 @@ class PostgresBinaryDecoder {
       intPart.write('0000' * (weight + 1));
     }
 
-    var result =
-        '$sign${intPart.toString().replaceAll(_leadingZerosRegExp, '')}';
+    var result = intPart.toString().replaceAll(_leadingZerosRegExp, '');
     if (result.isEmpty) {
       result = '0'; // Show at least 0, if no int value is given.
     }
+    result = '$sign$result';
     if (dScale > 0) {
       // Only add fractional digits, if dScale allows
       result +=

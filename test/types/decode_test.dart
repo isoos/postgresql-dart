@@ -333,6 +333,15 @@ void main() {
       final rs = await connection.execute('SELECT 3.222::numeric(2,1);');
       expect(rs.single, ['3.2']);
     });
+
+    test('decode a negative numeric between -1 and 0', () async {
+      final connection = await server.newConnection();
+      final rs = await connection.execute(
+        'SELECT -0.5::numeric, -0.0001::numeric, -0.25::numeric(10,2), '
+        '-1.5::numeric;',
+      );
+      expect(rs.single, ['-0.5', '-0.0001', '-0.25', '-1.5']);
+    });
   });
 
   withPostgresServer('function', (server) {

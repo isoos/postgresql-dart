@@ -3,6 +3,7 @@
 ## 3.7.3
 
 - Fix a `date` (or `date[]`) parameter before 2000 with a time of day being stored a day late.
+- Fix a negative `numeric` value between -1 and 0 being decoded without its leading zero (`-.5` instead of `-0.5`).
 
 ## 3.7.2
 
