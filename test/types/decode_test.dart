@@ -156,6 +156,19 @@ void main() {
       await connection.close();
     });
 
+    test('round-trips binary oid and regclass values', () async {
+      const maxOid = 0xffffffff;
+      final result = await connection.execute(
+        r"SELECT $1::bigint::oid, 't'::regclass, 't'::regclass::oid::bigint",
+        parameters: [maxOid],
+      );
+
+      final row = result.single;
+      expect(row[0], maxOid);
+      expect(row[1], isA<int>());
+      expect(row[1], row[2]);
+    });
+
     test(' Fetch em', () async {
       final res = await connection.execute('select * from t');
 

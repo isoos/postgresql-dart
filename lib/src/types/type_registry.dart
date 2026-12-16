@@ -38,10 +38,12 @@ class TypeOid {
   static const name = 19;
   static const numeric = 1700;
   static const numericRange = 3906;
+  static const oid = 26;
   static const path = 602;
   static const point = 600;
   static const polygon = 604;
   static const real = 700;
+  static const regclass = 2205;
   static const regtype = 2206;
   static const smallInteger = 21;
   static const smallIntegerArray = 1005;
@@ -170,6 +172,8 @@ final _builtInCodecs = <int, Codec>{
   TypeOid.uuidArray: GenericCodec(TypeOid.uuidArray),
   TypeOid.varCharArray: GenericCodec(TypeOid.varCharArray),
   TypeOid.jsonbArray: GenericCodec(TypeOid.jsonbArray),
+  TypeOid.oid: _ObjectIdentifierCodec(),
+  TypeOid.regclass: _ObjectIdentifierCodec(),
   TypeOid.regtype: GenericCodec(TypeOid.regtype),
   TypeOid.integerRange: GenericCodec(TypeOid.integerRange),
   TypeOid.bigIntegerRange: GenericCodec(TypeOid.bigIntegerRange),
@@ -180,6 +184,19 @@ final _builtInCodecs = <int, Codec>{
   TypeOid.tsvector: TsVectorCodec(),
   TypeOid.tsquery: TsQueryCodec(),
 };
+
+class _ObjectIdentifierCodec extends Codec {
+  @override
+  EncodedValue? encode(TypedValue input, CodecContext context) => null;
+
+  @override
+  Object? decode(EncodedValue input, CodecContext context) {
+    // Text regclass values can be relation names instead of numeric IDs.
+    final bytes = input.bytes;
+    if (!input.isBinary || bytes == null) return input;
+    return context.newPgByteDataReader(bytes).readUint32();
+  }
+}
 
 final _builtInTypeNames = <String, Type>{
   'bigint': Type.bigInteger,

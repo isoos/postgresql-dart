@@ -5,6 +5,7 @@
 - Fix a `date` (or `date[]`) parameter before 2000 with a time of day being stored a day late.
 - Fix a negative `numeric` value between -1 and 0 being decoded (on text protocol) without its leading zero (`-.5` instead of `-0.5`).
 - Fix a `numeric` parameter in exponent notation failing to encode, including a `double` that prints that way (such as `1e-7` or `1e+21`).
+- Decode binary `oid` and `regclass` values as unsigned integers instead of `UndecodedBytes`.
 
 ## 3.7.2
 

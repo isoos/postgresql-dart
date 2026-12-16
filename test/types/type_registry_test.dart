@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:postgres/postgres.dart';
 import 'package:test/test.dart';
@@ -24,6 +25,22 @@ class _AsyncCodec extends Codec {
 
 void main() {
   group('TypeRegistry.decode', () {
+    test('decodes binary oid and regclass as unsigned object IDs', () {
+      final context = CodecContext.withDefaults();
+      final bytes = Uint8List.fromList([0, 0, 48, 57, 255, 255, 255, 255]);
+      final oid = EncodedValue.binary(
+        Uint8List.sublistView(bytes, 0, 4),
+        typeOid: 26,
+      );
+      final regclass = EncodedValue.binary(
+        Uint8List.sublistView(bytes, 4),
+        typeOid: 2205,
+      );
+
+      expect(context.typeRegistry.decode(oid, context), 12345);
+      expect(context.typeRegistry.decode(regclass, context), 0xffffffff);
+    });
+
     test('returns a plain value (no Future) for a synchronous codec', () {
       final registry = TypeRegistry(codecs: {1: _SyncCodec()});
       final context = CodecContext.withDefaults(typeRegistry: registry);
