@@ -34,6 +34,9 @@ final _hex = <String>[
   'f',
 ];
 final _numericRegExp = RegExp(r'^(\d*)(\.\d*)?$');
+final _numericExponentRegExp = RegExp(r'^(\d*)(?:\.(\d*))?[eE]([+-]?\d+)$');
+const _maxNumericIntDigits = 131072;
+const _maxNumericScale = 16383;
 final _leadingZerosRegExp = RegExp('^0+');
 final _trailingZerosRegExp = RegExp(r'0+$');
 
@@ -792,6 +795,7 @@ class PostgresBinaryEncoder {
     } else if (value.startsWith('+')) {
       value = value.substring(1);
     }
+    value = _expandNumericExponent(value);
     if (!_numericRegExp.hasMatch(value)) {
       throw FormatException(
         'Invalid format for parameter value. Expected: String which matches "/^(\\d*)(\\.\\d*)?\$/" Got: $value',
@@ -857,6 +861,48 @@ class PostgresBinaryEncoder {
       writer.writeInt16(int.parse(fractPart.substring(i, i + 4)));
     }
     return writer.toBytes();
+  }
+
+  /// Writes a number in exponent notation, such as `1.5e-7` (how
+  /// `double.toString()` prints very small and very large numbers), as plain
+  /// digits, such as `0.00000015`. Like Postgres, it keeps the digits written
+  /// after the decimal point, moved by the exponent: `1.500e1` is `15.00`.
+  String _expandNumericExponent(String value) {
+    final match = _numericExponentRegExp.firstMatch(value);
+    if (match == null) {
+      return value;
+    }
+    final intDigits = match.group(1)!;
+    final fractDigits = match.group(2) ?? '';
+    final digits = '$intDigits$fractDigits';
+    final exponent = int.tryParse(match.group(3)!);
+    if (digits.isEmpty || exponent == null || exponent.abs() > 131072) {
+      // Not a number, or out of the range of numeric: leave it to the
+      // format check.
+      return value;
+    }
+    final pointIndex = intDigits.length + exponent;
+    final String expanded;
+    if (pointIndex <= 0) {
+      expanded = '0.${'0' * -pointIndex}$digits';
+    } else if (pointIndex >= digits.length) {
+      expanded = digits.padRight(pointIndex, '0');
+    } else {
+      expanded =
+          '${digits.substring(0, pointIndex)}.${digits.substring(pointIndex)}';
+    }
+    // The limits of the numeric type: past them Postgres reports an overflow,
+    // while the int16 weight and scale of the binary format would wrap.
+    final pointPosition = expanded.indexOf('.');
+    final intLength =
+        (pointPosition < 0 ? expanded : expanded.substring(0, pointPosition))
+            .replaceAll(_leadingZerosRegExp, '')
+            .length;
+    final scale = pointPosition < 0 ? 0 : expanded.length - pointPosition - 1;
+    if (intLength > _maxNumericIntDigits || scale > _maxNumericScale) {
+      return value;
+    }
+    return expanded;
   }
 
   Uint8List _encodeRange<T>(

@@ -237,6 +237,21 @@ void main() {
       ], expectedDartType: 'String');
     });
 
+    test('numeric in exponent notation', () async {
+      for (final (value, text) in [
+        (1e-7, '0.0000001'),
+        (-1.5e-10, '-0.00000000015'),
+        (1e21, '1000000000000000000000'),
+        ('1.500e1', '15.00'),
+      ]) {
+        final rs = await conn.execute(
+          Sql.named('SELECT @v:numeric::text'),
+          parameters: {'v': value},
+        );
+        expect(rs.single.single, text, reason: '$value');
+      }
+    });
+
     test('jsonb', () async {
       await expectReversible('jsonb', [
         null,
@@ -1395,6 +1410,67 @@ void main() {
           int32Bytes(days),
         );
         expect(result, isA<UndecodedBytes>());
+      }
+    });
+  });
+
+  group('Binary numeric encoder', () {
+    Uint8List encode(Object value) =>
+        PostgresBinaryEncoder(TypeOid.numeric).convert(value, utf8);
+    Object? decode(Uint8List bytes) => PostgresBinaryDecoder.convert(
+      CodecContext.withDefaults(),
+      TypeOid.numeric,
+      bytes,
+    );
+
+    test('Encodes doubles that print in exponent notation', () {
+      for (final (value, digits) in [
+        (1e-7, '0.0000001'),
+        (1.5e-10, '0.00000000015'),
+        (1e21, '1000000000000000000000'),
+        (1.2345678901234569e+23, '123456789012345690000000'),
+      ]) {
+        expect(encode(value), encode(digits), reason: '$value');
+        expect(decode(encode(value)), digits, reason: '$value');
+      }
+    });
+
+    test('Encodes strings in exponent notation as Postgres reads them', () {
+      // What `SELECT '<input>'::numeric` gives in PostgreSQL 17.
+      for (final (input, digits) in [
+        ('1e-7', '0.0000001'),
+        ('1.500e1', '15.00'),
+        ('1.50e2', '150'),
+        ('-2.5E3', '-2500'),
+        ('+1.5e+10', '15000000000'),
+        ('.5e1', '5'),
+        ('5.e-1', '0.5'),
+      ]) {
+        expect(encode(input), encode(digits), reason: input);
+      }
+    });
+
+    test('Encodes the limits of numeric in exponent notation', () {
+      expect(decode(encode('1e131071')), '1${'0' * 131071}');
+      expect(decode(encode('1e-16383')), '0.${'0' * 16382}1');
+    });
+
+    test('Rejects malformed exponent notation', () {
+      for (final input in [
+        'e5',
+        '.e5',
+        '1e',
+        '1e5.5',
+        '1e131072',
+        '1e131073',
+        '1e-16384',
+        '1e-32768',
+      ]) {
+        expect(
+          () => encode(input),
+          throwsA(isA<FormatException>()),
+          reason: input,
+        );
       }
     });
   });
