@@ -1435,6 +1435,132 @@ void main() {
         expect(result, isA<UndecodedBytes>());
       }
     });
+
+    // Postgres's binary array format: ndim, has-null flag, element type,
+    // a (size, lower bound) pair per dimension, then each element's length
+    // and bytes.
+    Uint8List arrayBytes(int elementOid, List<int> dims, List<Uint8List> els) {
+      final builder = BytesBuilder()
+        ..add(int32Bytes(dims.length))
+        ..add(int32Bytes(0))
+        ..add(int32Bytes(elementOid));
+      for (final size in dims) {
+        builder
+          ..add(int32Bytes(size))
+          ..add(int32Bytes(1));
+      }
+      for (final element in els) {
+        builder
+          ..add(int32Bytes(element.length))
+          ..add(element);
+      }
+      return builder.toBytes();
+    }
+
+    // Postgres's binary range format: the flags byte, then the length and
+    // bytes of each bound that is present.
+    Uint8List rangeBytes(int flags, List<Uint8List> bounds) {
+      final builder = BytesBuilder()..addByte(flags);
+      for (final bound in bounds) {
+        builder
+          ..add(int32Bytes(bound.length))
+          ..add(bound);
+      }
+      return builder.toBytes();
+    }
+
+    Matcher undecoded(Uint8List bytes) =>
+        isA<UndecodedBytes>().having((v) => v.bytes, 'bytes', bytes);
+
+    test('date[] with an infinity element decodes as UndecodedBytes instead '
+        'of returning a wrong date', () {
+      final context = CodecContext.withDefaults();
+      for (final days in [2147483647, -2147483648]) {
+        for (final bytes in [
+          arrayBytes(TypeOid.date, [2], [int32Bytes(0), int32Bytes(days)]),
+          arrayBytes(TypeOid.date, [2, 1], [int32Bytes(days), int32Bytes(0)]),
+        ]) {
+          expect(
+            PostgresBinaryDecoder.convert(context, TypeOid.dateArray, bytes),
+            undecoded(bytes),
+          );
+        }
+      }
+      expect(
+        PostgresBinaryDecoder.convert(
+          context,
+          TypeOid.dateArray,
+          arrayBytes(TypeOid.date, [1], [int32Bytes(1)]),
+        ),
+        [DateTime.utc(2000, 1, 2)],
+      );
+    });
+
+    for (final (arrayOid, elementOid) in [
+      (TypeOid.timestampArray, TypeOid.timestamp),
+      (TypeOid.timestampTzArray, TypeOid.timestampTz),
+    ]) {
+      test('timestamp array (oid $arrayOid) with an infinity element decodes '
+          'as UndecodedBytes instead of throwing', () {
+        final context = CodecContext.withDefaults();
+        for (final micros in [
+          9223372036854775807, // infinity
+          -9223372036854775807 - 1, // -infinity
+        ]) {
+          final bytes = arrayBytes(
+            elementOid,
+            [2],
+            [int64Bytes(0), int64Bytes(micros)],
+          );
+          expect(
+            PostgresBinaryDecoder.convert(context, arrayOid, bytes),
+            undecoded(bytes),
+          );
+        }
+      });
+    }
+
+    test('daterange with an infinity bound decodes as UndecodedBytes instead '
+        'of throwing', () {
+      final context = CodecContext.withDefaults();
+      for (final bytes in [
+        // [2000-01-01,infinity)
+        rangeBytes(2, [int32Bytes(0), int32Bytes(2147483647)]),
+        // [-infinity,2000-01-01)
+        rangeBytes(2, [int32Bytes(-2147483648), int32Bytes(0)]),
+        // [-infinity,)
+        rangeBytes(18, [int32Bytes(-2147483648)]),
+        // (,infinity)
+        rangeBytes(8, [int32Bytes(2147483647)]),
+      ]) {
+        expect(
+          PostgresBinaryDecoder.convert(context, TypeOid.dateRange, bytes),
+          undecoded(bytes),
+        );
+      }
+    });
+
+    for (final typeOid in [TypeOid.timestampRange, TypeOid.timestampTzRange]) {
+      test('timestamp range (oid $typeOid) with an infinity bound decodes as '
+          'UndecodedBytes instead of throwing', () {
+        final context = CodecContext.withDefaults();
+        for (final bytes in [
+          // [2000-01-01 00:00,infinity)
+          rangeBytes(2, [int64Bytes(0), int64Bytes(9223372036854775807)]),
+          // [-infinity,2000-01-01 00:00)
+          rangeBytes(2, [int64Bytes(-9223372036854775807 - 1), int64Bytes(0)]),
+          // [-infinity,)
+          rangeBytes(18, [int64Bytes(-9223372036854775807 - 1)]),
+          // (,infinity)
+          rangeBytes(8, [int64Bytes(9223372036854775807)]),
+        ]) {
+          expect(
+            PostgresBinaryDecoder.convert(context, typeOid, bytes),
+            undecoded(bytes),
+          );
+        }
+      });
+    }
   });
 
   group('Binary numeric encoder', () {
