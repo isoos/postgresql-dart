@@ -68,27 +68,64 @@ final class ConnectorResult {
   ConnectorResult(this.channel, {required this.isSecure});
 }
 
+/// Adapts [socket] (a [RawSocket], including a [RawSecureSocket]) to a channel
+/// of bytes, like a `Socket` would be.
+///
+/// If [subscription] is given, it is the existing subscription to the events of
+/// [socket] (as passed to [BaseConnector.upgradeToTls]), which is taken over.
+/// Closing the channel's sink or cancelling its stream closes the socket.
+StreamChannel<List<int>> rawSocketChannel(
+  RawSocket socket, {
+  StreamSubscription<RawSocketEvent>? subscription,
+}) {
+  if (subscription != null) {
+    socket.writeEventsEnabled = false;
+  }
+  final (stream, sink) = adaptRawSocket(socket, subscription: subscription);
+  return StreamChannel<List<int>>(stream, sink);
+}
+
 /// The default [Connector]: opens a TCP or Unix-domain socket, negotiates SSL
 /// according to [SslMode], and upgrades the socket to TLS.
 ///
-/// Extend it and override [upgradeToTls] to customize the TLS handshake, and
-/// pass the instance to [ConnectionSettings.connector]. Use a single instance
+/// Extend it and override [upgradeToTls] to customize the TLS handshake (or to
+/// replace it with a TLS implementation that is not `dart:io`'s), and pass the
+/// instance to [ConnectionSettings.connector]. Use a single instance
 /// for all connections: the pool only reuses connections whose settings carry
 /// an equal connector.
 ///
 /// ```dart
 /// class AlpnConnector extends BaseConnector {
 ///   @override
-///   Future<RawSecureSocket> upgradeToTls(
+///   Future<StreamChannel<List<int>>> upgradeToTls(
 ///     RawSocket socket,
 ///     StreamSubscription<RawSocketEvent> subscription,
 ///     ConnectorContext context,
-///   ) => RawSecureSocket.secure(
-///     socket,
-///     subscription: subscription,
-///     context: context.securityContext,
-///     supportedProtocols: ['postgresql'],
+///   ) async => rawSocketChannel(
+///     await RawSecureSocket.secure(
+///       socket,
+///       subscription: subscription,
+///       context: context.securityContext,
+///       supportedProtocols: ['postgresql'],
+///     ),
 ///   );
+/// }
+/// ```
+///
+/// A native TLS implementation gets the encrypted bytes with
+/// [rawSocketChannel], and returns the decrypted ones:
+///
+/// ```dart
+/// class NativeTlsConnector extends BaseConnector {
+///   @override
+///   Future<StreamChannel<List<int>>> upgradeToTls(
+///     RawSocket socket,
+///     StreamSubscription<RawSocketEvent> subscription,
+///     ConnectorContext context,
+///   ) async {
+///     final ciphertext = rawSocketChannel(socket, subscription: subscription);
+///     return await NativeTls.handshake(ciphertext, context.endpoint.host);
+///   }
 /// }
 /// ```
 class BaseConnector {
@@ -107,23 +144,28 @@ class BaseConnector {
     return _openSecure(address, context);
   }
 
-  /// Upgrades [socket] to TLS, after the server accepted the SSL request.
+  /// Upgrades [socket] to TLS, after the server accepted the SSL request, and
+  /// returns the channel of the decrypted bytes.
   ///
-  /// [subscription] is the subscription that is listening to [socket]: it must
-  /// be handed over to [RawSecureSocket.secure] (or an equivalent), which takes
-  /// ownership of it.
+  /// [subscription] is the subscription that is listening to [socket]: hand it
+  /// to [RawSecureSocket.secure], or to [rawSocketChannel] to get the encrypted
+  /// bytes as a channel for another TLS implementation. Either takes ownership
+  /// of it.
   ///
   /// The default verifies the certificate according to
-  /// [ConnectorContext.sslMode] and [ConnectorContext.securityContext].
+  /// [ConnectorContext.sslMode] and [ConnectorContext.securityContext]. Another
+  /// implementation is responsible for the same verification.
   ///
   /// The caller bounds the handshake by [ConnectorContext.connectTimeout] and
-  /// closes [socket] when it times out, so an override does not need to.
-  Future<RawSecureSocket> upgradeToTls(
+  /// closes [socket] when it times out, so an override does not need to: the
+  /// implementation should fail when the encrypted channel closes. Closing the
+  /// returned channel's sink must close the [socket].
+  Future<StreamChannel<List<int>>> upgradeToTls(
     RawSocket socket,
     StreamSubscription<RawSocketEvent> subscription,
     ConnectorContext context,
-  ) {
-    return RawSecureSocket.secure(
+  ) async {
+    final secureSocket = await RawSecureSocket.secure(
       socket,
       subscription: subscription,
       context: context.securityContext,
@@ -131,6 +173,9 @@ class BaseConnector {
           ? (_) => true
           : (c) => throw BadCertificateException(c),
     );
+    // The secure socket owns the subscription now.
+    secureSocket.writeEventsEnabled = false;
+    return rawSocketChannel(secureSocket);
   }
 
   Future<ConnectorResult> _openPlain(
@@ -279,16 +324,16 @@ class BaseConnector {
       var gaveUpOnHandshake = false;
       unawaited(
         secureFuture
-            .then((s) {
+            .then((c) {
               if (gaveUpOnHandshake) {
-                s.close().then<void>((_) {}, onError: (_) {});
+                c.sink.close().then<void>((_) {}, onError: (_) {});
               }
             })
             .catchError((_) {}),
       );
-      final RawSecureSocket secureSocket;
+      final StreamChannel<List<int>> secureChannel;
       try {
-        secureSocket = await secureFuture.timeout(
+        secureChannel = await secureFuture.timeout(
           connectTimeout,
           onTimeout: () {
             gaveUpOnHandshake = true;
@@ -300,13 +345,7 @@ class BaseConnector {
         rethrow;
       }
 
-      // The secure socket owns the subscription now.
-      secureSocket.writeEventsEnabled = false;
-      final (adaptedStream, sink) = adaptRawSocket(secureSocket);
-      return ConnectorResult(
-        StreamChannel<List<int>>(adaptedStream, sink),
-        isSecure: true,
-      );
+      return ConnectorResult(secureChannel, isSecure: true);
     } catch (_) {
       // The connection hasn't been constructed yet, so its own cleanup can't
       // reach this socket. Close it here instead of leaking it.

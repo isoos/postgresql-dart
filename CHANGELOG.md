@@ -12,7 +12,7 @@
 - Fix `infinity` in a `date[]`, `timestamp[]`, `timestamptz[]` or date/timestamp range returning a wrong date or throwing (closing the connection). It now decodes as `UndecodedBytes`, like a single `infinity`.
 - Decode binary `numeric[]` as a `List` of exact decimal strings (it was `UndecodedBytes`), and add `Type.numericArray` (`_numeric`) for binding numeric arrays.
 - Add `ConnectionSettings.connector`: a callback that receives a `ConnectorContext` (the endpoint and the resolved settings) and opens the byte-level transport. It is also used for cancel requests.
-- Expose `BaseConnector`, the default connector. Extend it and override `upgradeToTls` to customize the TLS handshake (e.g. ALPN, per-endpoint client certificates, pinning).
+- Expose `BaseConnector`, the default connector. Extend it and override `upgradeToTls` to customize the TLS handshake (e.g. ALPN, per-endpoint client certificates, pinning), or to replace it with a non-`dart:io` TLS implementation (`rawSocketChannel` exposes the encrypted bytes).
 
 ## 3.7.2
 

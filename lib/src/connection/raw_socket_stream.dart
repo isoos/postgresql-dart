@@ -6,7 +6,13 @@ import 'dart:typed_data';
 /// a sink, like a `Socket` would be.
 ///
 /// Closing the sink or cancelling the stream closes the socket.
-(Stream<Uint8List>, StreamSink<List<int>>) adaptRawSocket(RawSocket socket) {
+///
+/// If [subscription] is given, it is an existing subscription to the events of
+/// [socket] that is taken over instead of listening to the socket again.
+(Stream<Uint8List>, StreamSink<List<int>>) adaptRawSocket(
+  RawSocket socket, {
+  StreamSubscription<RawSocketEvent>? subscription,
+}) {
   late final StreamController<Uint8List> incoming;
   late final StreamController<List<int>> outgoing;
   // ignore: cancel_subscriptions
@@ -61,31 +67,38 @@ import 'dart:typed_data';
     onResume: () => events.resume(),
     onCancel: shutdown,
   );
-  events = socket.listen(
-    (event) {
-      switch (event) {
-        case RawSocketEvent.read:
-          final data = socket.read();
-          if (data != null && !incoming.isClosed) {
-            incoming.add(data);
-          }
-        case RawSocketEvent.write:
-          flush();
-        case RawSocketEvent.readClosed:
-          if (!incoming.isClosed) {
-            incoming.close();
-          }
-        case RawSocketEvent.closed:
-          break;
-      }
-    },
-    onError: fail,
-    onDone: () {
-      if (!incoming.isClosed) {
-        incoming.close();
-      }
-    },
-  );
+  void onEvent(RawSocketEvent event) {
+    switch (event) {
+      case RawSocketEvent.read:
+        final data = socket.read();
+        if (data != null && !incoming.isClosed) {
+          incoming.add(data);
+        }
+      case RawSocketEvent.write:
+        flush();
+      case RawSocketEvent.readClosed:
+        if (!incoming.isClosed) {
+          incoming.close();
+        }
+      case RawSocketEvent.closed:
+        break;
+    }
+  }
+
+  void onDone() {
+    if (!incoming.isClosed) {
+      incoming.close();
+    }
+  }
+
+  if (subscription == null) {
+    events = socket.listen(onEvent, onError: fail, onDone: onDone);
+  } else {
+    events = subscription
+      ..onData(onEvent)
+      ..onError(fail)
+      ..onDone(onDone);
+  }
   events.pause();
 
   outgoing = StreamController<List<int>>();
