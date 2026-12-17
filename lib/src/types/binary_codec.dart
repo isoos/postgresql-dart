@@ -977,8 +977,29 @@ class PostgresBinaryEncoder {
   }
 }
 
+/// Thrown while decoding an array or range element that is `infinity` or
+/// `-infinity`, which has no `DateTime` equivalent.
+class _InfiniteDateTimeElement implements Exception {
+  const _InfiniteDateTimeElement();
+}
+
 class PostgresBinaryDecoder {
   static Object? convert(CodecContext context, int typeOid, Uint8List input) {
+    try {
+      return _convert(context, typeOid, input);
+    } on _InfiniteDateTimeElement {
+      // Like a single `infinity` value: the array or range as a whole has no
+      // `DateTime` equivalent.
+      return UndecodedBytes(
+        typeOid: typeOid,
+        bytes: input,
+        isBinary: true,
+        encoding: context.encoding,
+      );
+    }
+  }
+
+  static Object? _convert(CodecContext context, int typeOid, Uint8List input) {
     late final buffer = ByteData.view(
       input.buffer,
       input.offsetInBytes,
@@ -1152,10 +1173,13 @@ class PostgresBinaryDecoder {
         ).items;
 
       case TypeOid.dateArray:
-        return readListBytes<DateTime>(
-          input,
-          (reader, _) => dateTimeFromDaysSinceY2k(reader.readInt32()),
-        ).items;
+        return readListBytes<DateTime>(input, (reader, _) {
+          final days = reader.readInt32();
+          if (days == datePosInfinityDays || days == dateNegInfinityDays) {
+            throw const _InfiniteDateTimeElement();
+          }
+          return dateTimeFromDaysSinceY2k(days);
+        }).items;
       case TypeOid.timeArray:
         return readListBytes<Time>(
           input,
@@ -1163,10 +1187,14 @@ class PostgresBinaryDecoder {
         ).items;
       case TypeOid.timestampArray:
       case TypeOid.timestampTzArray:
-        return readListBytes<DateTime>(
-          input,
-          (reader, _) => dateTimeFromMicrosecondsSinceY2k(reader.readInt64()),
-        ).items;
+        return readListBytes<DateTime>(input, (reader, _) {
+          final micros = reader.readInt64();
+          if (micros == timestampPosInfinityMicros ||
+              micros == timestampNegInfinityMicros) {
+            throw const _InfiniteDateTimeElement();
+          }
+          return dateTimeFromMicrosecondsSinceY2k(micros);
+        }).items;
 
       case TypeOid.varCharArray:
       case TypeOid.textArray:
@@ -1400,7 +1428,13 @@ class PostgresBinaryDecoder {
     int elementTypeOid,
     Uint8List bytes,
   ) {
-    return convert(context, elementTypeOid, bytes) as T;
+    final value = convert(context, elementTypeOid, bytes);
+    if (value is UndecodedBytes) {
+      // An `infinity` or `-infinity` bound of a `daterange`, `tsrange` or
+      // `tstzrange`.
+      throw const _InfiniteDateTimeElement();
+    }
+    return value as T;
   }
 
   static String _decodeUuid(Uint8List bytes) {
