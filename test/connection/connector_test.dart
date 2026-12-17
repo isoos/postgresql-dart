@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:postgres/postgres.dart';
 import 'package:postgres/src/connection/resolved_settings.dart';
+import 'package:stream_channel/stream_channel.dart';
 import 'package:test/test.dart';
 
 class _MarkerException implements Exception {}
@@ -12,7 +14,7 @@ class _RecordingConnector extends BaseConnector {
   RawSocket? socket;
 
   @override
-  Future<RawSecureSocket> upgradeToTls(
+  Future<StreamChannel<List<int>>> upgradeToTls(
     RawSocket socket,
     StreamSubscription<RawSocketEvent> subscription,
     ConnectorContext context,
@@ -23,7 +25,63 @@ class _RecordingConnector extends BaseConnector {
   }
 }
 
+/// A stand-in for a non-`dart:io` TLS implementation: it gets the channel of
+/// the encrypted bytes and returns it unchanged.
+class _PassthroughConnector extends BaseConnector {
+  @override
+  Future<StreamChannel<List<int>>> upgradeToTls(
+    RawSocket socket,
+    StreamSubscription<RawSocketEvent> subscription,
+    ConnectorContext context,
+  ) async => rawSocketChannel(socket, subscription: subscription);
+}
+
 void main() {
+  test(
+    'upgradeToTls can return the channel of another TLS implementation',
+    () async {
+      final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      final startup = Completer<List<int>>();
+      server.listen((socket) {
+        var answered = false;
+        socket.listen((data) {
+          if (!answered) {
+            // The SSL request: accept it.
+            answered = true;
+            socket.add([0x53]);
+          } else if (!startup.isCompleted) {
+            startup.complete(data);
+            socket.destroy();
+          }
+        }, onError: (_) {});
+      });
+      addTearDown(server.close);
+
+      final open = Connection.open(
+        Endpoint(
+          host: 'localhost',
+          port: server.port,
+          database: 'dart_test',
+          username: 'postgres',
+        ),
+        settings: ConnectionSettings(
+          sslMode: SslMode.require,
+          connector: _PassthroughConnector().call,
+        ),
+      );
+      unawaited(open.then<void>((_) {}, onError: (_) {}));
+
+      // The startup message arrives through the returned channel: its protocol
+      // version is 3.0.
+      final data = await startup.future.timeout(Duration(seconds: 5));
+      expect(
+        ByteData.sublistView(Uint8List.fromList(data)).getUint32(4),
+        196608,
+      );
+      await expectLater(open, throwsA(anything));
+    },
+  );
+
   test(
     'BaseConnector.upgradeToTls override is used for the TLS upgrade',
     () async {

@@ -18,7 +18,12 @@ import 'src/types/types.dart';
 
 export 'src/connection/connection_info.dart' show ConnectionInfo;
 export 'src/connection/connector.dart'
-    show BaseConnector, Connector, ConnectorContext, ConnectorResult;
+    show
+        BaseConnector,
+        Connector,
+        ConnectorContext,
+        ConnectorResult,
+        rawSocketChannel;
 export 'src/connection/database_info.dart' show DatabaseInfo;
 export 'src/connection/replication.dart';
 export 'src/exceptions.dart'
