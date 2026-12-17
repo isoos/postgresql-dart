@@ -101,6 +101,29 @@ class PoolImplementation<L> implements Pool<L> {
   }
 
   @override
+  Future<List<Result>> executeAll(
+    Object query, {
+    bool ignoreRows = false,
+    Duration? timeout,
+  }) {
+    return withConnection((connection) async {
+      final results = await connection.executeAll(
+        query,
+        ignoreRows: ignoreRows,
+        timeout: timeout,
+      );
+      if ((connection as _PoolConnection)._connection.isNotIdle) {
+        throw PgException(
+          'The statements left a transaction open on a pooled connection, '
+          'which was closed and rolled back. Use `runTx` or `withConnection` '
+          'for multi-statement transactions.',
+        );
+      }
+      return results;
+    });
+  }
+
+  @override
   Future<Statement> prepare(Object query) async {
     final statementCompleter = Completer<Statement>();
 
@@ -462,6 +485,19 @@ class _PoolConnection implements Connection {
       parameters: parameters,
       ignoreRows: ignoreRows,
       queryMode: queryMode,
+      timeout: timeout,
+    );
+  }
+
+  @override
+  Future<List<Result>> executeAll(
+    Object query, {
+    bool ignoreRows = false,
+    Duration? timeout,
+  }) {
+    return _connection.executeAll(
+      query,
+      ignoreRows: ignoreRows,
       timeout: timeout,
     );
   }

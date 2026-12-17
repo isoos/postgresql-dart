@@ -149,6 +149,59 @@ abstract class _PgSessionBase implements Session {
   }
 
   @override
+  Future<List<Result>> executeAll(
+    Object query, {
+    bool ignoreRows = false,
+    Duration? timeout,
+  }) async {
+    _verifyStateBeforeQuery();
+    final description = InternalQueryDescription.wrap(
+      query,
+      typeRegistry: _connection._settings.typeRegistry,
+    );
+    // No parameters can be given, so a query with variables throws an
+    // [ArgumentError] here, as it does in [execute] when they are missing.
+    description.bindParameters(
+      null,
+      ignoreSuperfluous: _settings.ignoreSuperfluousParameters,
+    );
+    return _runSimpleQuery(
+      description.transformedSql,
+      ignoreRows: ignoreRows,
+      timeout: timeout,
+    );
+  }
+
+  /// Runs [sql] on the simple query protocol and returns a [Result] for each
+  /// of its statements.
+  Future<List<Result>> _runSimpleQuery(
+    String sql, {
+    required bool ignoreRows,
+    required Duration? timeout,
+  }) async {
+    _connection._queryCount++;
+    final controller = StreamController<ResultRow>();
+    final items = <ResultRow>[];
+
+    final querySubscription = _PgResultStreamSubscription.simpleQueryProtocol(
+      sql,
+      this,
+      controller,
+      controller.stream.listen(items.add),
+      ignoreRows,
+    );
+    try {
+      final result = await querySubscription._waitForResult(
+        items: items,
+        timeout: timeout,
+      );
+      return querySubscription._splitStatements(result);
+    } finally {
+      await querySubscription.cancel();
+    }
+  }
+
+  @override
   Future<Result> execute(
     Object query, {
     Object? parameters,
@@ -177,26 +230,20 @@ abstract class _PgSessionBase implements Session {
     }
 
     if (isSimple || (ignoreRows && variables.isEmpty)) {
-      _connection._queryCount++;
-      // Great, we can just run a simple query.
-      final controller = StreamController<ResultRow>();
-      final items = <ResultRow>[];
-
-      final querySubscription = _PgResultStreamSubscription.simpleQueryProtocol(
+      final results = await _runSimpleQuery(
         description.transformedSql,
-        this,
-        controller,
-        controller.stream.listen(items.add),
-        ignoreRows,
+        ignoreRows: ignoreRows,
+        timeout: timeout,
       );
-      try {
-        return await querySubscription._waitForResult(
-          items: items,
-          timeout: timeout,
-        );
-      } finally {
-        await querySubscription.cancel();
-      }
+      // Several statements: the result is the last one's, as with libpq.
+      // An empty query has no statements.
+      return results.isEmpty
+          ? Result(
+              rows: const [],
+              affectedRows: 0,
+              schema: ResultSchema(const []),
+            )
+          : results.last;
     } else {
       // The simple query protocol does not support variables, so this needs
       // the extended one. Parsing in its own exchange would end the implicit
@@ -1200,6 +1247,11 @@ class _PgResultStreamSubscription
   final _queueTimeout = Completer<Never>();
   ResultSchema? _resultSchema;
 
+  /// The statements completed so far: their schema, number of rows and
+  /// affected rows. The rows themselves are collected in order by the caller.
+  final _statements = <(ResultSchema, int, int)>[];
+  var _rowsInStatement = 0;
+
   /// A timeout's CancelRequest timer and the cancel it started; the operation
   /// lock is held until the cancel drains (see [_drainCancellation]).
   Timer? _cancelTimer;
@@ -1429,7 +1481,9 @@ class _PgResultStreamSubscription
               isBinaryEncoding: field.isBinaryEncoding,
             ),
         ]);
-        _schema.complete(schema);
+        if (!_schema.isCompleted) {
+          _schema.complete(schema);
+        }
       case DataRowMessage():
         if (!ignoreRows) {
           final schema = _resultSchema!;
@@ -1476,12 +1530,20 @@ class _PgResultStreamSubscription
             sqlNulls: sqlNulls,
           );
           _controller.add(row);
+          _rowsInStatement++;
         }
       case CommandCompleteMessage():
         // We can't complete _affectedRows directly after receiving the message
         // since, if multiple statements are running in a single SQL string,
         // we'll get this more than once.
         _affectedRowsSoFar += message.rowsAffected;
+        _statements.add((
+          _resultSchema ?? ResultSchema(const []),
+          _rowsInStatement,
+          message.rowsAffected,
+        ));
+        _resultSchema = null;
+        _rowsInStatement = 0;
         connection._sessionState.commandComplete(message.tag, _sessionHints());
       case ReadyForQueryMessage():
         // CloseComplete does not end the exchange. On an error PostgreSQL
@@ -1509,6 +1571,24 @@ class _PgResultStreamSubscription
         _completeQuery();
         session._connection._closeAfterError(exception);
     }
+  }
+
+  /// Splits the rows of [all] into a [Result] for each statement that
+  /// completed.
+  List<Result> _splitStatements(Result all) {
+    final results = <Result>[];
+    var offset = 0;
+    for (final (schema, rowCount, affectedRows) in _statements) {
+      results.add(
+        Result(
+          rows: all.sublist(offset, offset + rowCount),
+          affectedRows: affectedRows,
+          schema: schema,
+        ),
+      );
+      offset += rowCount;
+    }
+    return results;
   }
 
   Future<Result> _waitForResult({

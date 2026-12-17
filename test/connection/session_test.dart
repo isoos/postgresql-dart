@@ -271,7 +271,153 @@ void main() {
         // we should handle the responses when running simple statements.
         queryMode: QueryMode.simple,
       );
+      // The result is the one of the last statement.
+      expect(res.affectedRows, 1);
+      expect(await connection.execute('SELECT count(*) FROM foo'), [
+        [2],
+      ]);
+    });
+
+    test('execute returns the result of the last statement', () async {
+      await connection.execute('CREATE TEMPORARY TABLE ex (i INT)');
+
+      for (final mode in [QueryMode.simple, null]) {
+        final ignoreRows = mode == null;
+        final res = await connection.execute(
+          'SELECT 1 AS a; SELECT 2 AS b',
+          queryMode: mode,
+          ignoreRows: ignoreRows,
+        );
+        expect(res.schema.columns.single.columnName, 'b');
+        expect(res.affectedRows, 1);
+        expect(
+          res.map((r) => r.toList()),
+          ignoreRows
+              ? isEmpty
+              : [
+                  [2],
+                ],
+        );
+      }
+
+      // The last statement decides, wherever the rows are.
+      var res = await connection.execute(
+        'INSERT INTO ex VALUES (1); SELECT i FROM ex',
+        queryMode: QueryMode.simple,
+      );
+      expect(res.map((r) => r.toList()), [
+        [1],
+      ]);
+      res = await connection.execute(
+        'SELECT i FROM ex; INSERT INTO ex VALUES (2), (3)',
+        queryMode: QueryMode.simple,
+      );
+      expect(res, isEmpty);
+      expect(res.schema.columns, isEmpty);
       expect(res.affectedRows, 2);
+
+      // All of the statements ran, and the connection is still usable.
+      expect(connection.isOpen, isTrue);
+      expect(await connection.execute('SELECT count(*) FROM ex'), [
+        [3],
+      ]);
+    });
+
+    test('extended protocol rejects multiple statements', () async {
+      await expectLater(
+        connection.execute('SELECT 1; SELECT 2', queryMode: QueryMode.extended),
+        throwsA(
+          isA<ServerException>().having(
+            (e) => e.message,
+            'message',
+            contains('cannot insert multiple commands into a prepared'),
+          ),
+        ),
+      );
+      expect(connection.isOpen, isTrue);
+      expect(await connection.execute('SELECT 9'), [
+        [9],
+      ]);
+    });
+
+    test('executeAll returns a result for each statement', () async {
+      await connection.execute('CREATE TEMPORARY TABLE ea (i INT)');
+      final res = await connection.executeAll(
+        'SELECT 1 AS a; INSERT INTO ea VALUES (1), (2); '
+        "SELECT 'x' AS b, 2 AS c; SELECT i FROM ea",
+      );
+      expect(res, hasLength(4));
+      expect(res[0], [
+        [1],
+      ]);
+      expect(res[0].schema.columns.map((c) => c.columnName), ['a']);
+      expect(res[0].affectedRows, 1);
+      expect(res[1], isEmpty);
+      expect(res[1].schema.columns, isEmpty);
+      expect(res[1].affectedRows, 2);
+      expect(res[2], [
+        ['x', 2],
+      ]);
+      expect(res[2].schema.columns.map((c) => c.columnName), ['b', 'c']);
+      expect(res[3], [
+        [1],
+        [2],
+      ]);
+      expect(res[3].affectedRows, 2);
+      expect(await connection.execute('SELECT 9'), [
+        [9],
+      ]);
+    });
+
+    test('executeAll with a single or no row-returning statement', () async {
+      expect(await connection.executeAll('SELECT 1'), [
+        [
+          [1],
+        ],
+      ]);
+      expect(await connection.executeAll(''), isEmpty);
+    });
+
+    test('executeAll with ignoreRows', () async {
+      final res = await connection.executeAll(
+        'SELECT 1; SELECT 2, 3',
+        ignoreRows: true,
+      );
+      expect(res, hasLength(2));
+      expect(res.every((r) => r.isEmpty), isTrue);
+      expect(res.map((r) => r.affectedRows), [1, 1]);
+      expect(res[1].schema.columns, hasLength(2));
+    });
+
+    test('executeAll in a transaction', () async {
+      final res = await connection.runTx(
+        (tx) => tx.executeAll('SELECT 1 AS a; SELECT 2 AS b; SELECT 3 AS c'),
+      );
+      expect(res.map((r) => r.single.single), [1, 2, 3]);
+      expect(res.map((r) => r.schema.columns.single.columnName), [
+        'a',
+        'b',
+        'c',
+      ]);
+    });
+
+    test('executeAll does not accept parameters', () async {
+      await expectLater(
+        connection.executeAll(Sql.named('SELECT @a')),
+        throwsArgumentError,
+      );
+      expect(connection.isOpen, isTrue);
+    });
+
+    test('executeAll fails on an error in a later statement', () async {
+      await expectLater(
+        connection.executeAll('SELECT 1; SELECT 1/0; SELECT 3'),
+        throwsA(isA<ServerException>()),
+      );
+      expect(connection.isOpen, isTrue);
+      expect(await connection.execute('SELECT 9'), [
+        [9],
+      ]);
     });
 
     test('queue multiple queries concurrently, execute sequentially', () async {
