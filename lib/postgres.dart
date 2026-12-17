@@ -192,12 +192,39 @@ abstract class Session {
   /// is defined in [SessionSettings]. Unless necessary, always prefer using
   /// [QueryMode.extended] which is the default value. For more information,
   /// see [SessionSettings.queryMode]
+  ///
+  /// A query with several statements can only run on the [QueryMode.simple]
+  /// protocol (it can not have parameters). The server runs all of its
+  /// statements, but the returned [Result] is the one of the last statement,
+  /// with its own [Result.affectedRows]: the rows of the earlier statements are
+  /// dropped. Use [executeAll] to get the [Result] of each of them.
   Future<Result> execute(
     Object /* String | Sql */ query, {
     Object? /* List<Object?|TypedValue> | Map<String, Object?|TypedValue> */
     parameters,
     bool ignoreRows = false,
     QueryMode? queryMode,
+    Duration? timeout,
+  });
+
+  /// Executes the [query], which may hold several statements separated by
+  /// `;`, and returns a [Result] for each of them, in order.
+  ///
+  /// Each [Result] has the rows, [Result.schema] and [Result.affectedRows] of
+  /// its own statement. A statement that returns no rows (e.g. an `UPDATE`) has
+  /// an empty schema.
+  ///
+  /// The statements run on the [QueryMode.simple] protocol, so [query] can not
+  /// have variables: it throws an [ArgumentError] if it does. The server runs
+  /// them in a single implicit transaction unless the query controls the
+  /// transaction itself, and an error in one of them fails the call, discarding
+  /// the results.
+  ///
+  /// With [ignoreRows] the rows are not collected: the results still tell the
+  /// schemas and affected rows of the statements.
+  Future<List<Result>> executeAll(
+    Object /* String | Sql */ query, {
+    bool ignoreRows = false,
     Duration? timeout,
   });
 }
@@ -388,12 +415,6 @@ abstract class Statement {
 class Result extends UnmodifiableListView<ResultRow> {
   final int affectedRows;
 
-  /// The schema of the rows.
-  ///
-  /// A simple query with several statements (see [QueryMode.simple]) can
-  /// return several result sets: their rows are all part of this [Result],
-  /// each with the [ResultRow.schema] of its own result set, and this is the
-  /// schema of the first one.
   final ResultSchema schema;
 
   Result({

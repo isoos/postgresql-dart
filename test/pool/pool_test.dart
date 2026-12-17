@@ -35,6 +35,15 @@ void main() {
       expect(pid2, pid1);
     });
 
+    test('executeAll returns a result for each statement', () async {
+      final res = await pool.executeAll('SELECT 1 AS a; SELECT 2 AS b');
+      expect(res.map((r) => r.single.single), [1, 2]);
+      await pool.withConnection((c) async {
+        final res = await c.executeAll('SELECT 3; SELECT 4');
+        expect(res.map((r) => r.single.single), [3, 4]);
+      });
+    });
+
     test('can use transactions', () async {
       // The table can't be temporary because it needs to be visible across
       // connections.
