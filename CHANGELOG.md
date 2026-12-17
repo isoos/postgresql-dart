@@ -8,7 +8,7 @@
 - Decode binary `oid` and `regclass` values as unsigned integers instead of `UndecodedBytes`.
 - Fix a simple query with several statements: returns the `Result` of the last statement, with its own `affectedRows`.
 - Add `Session.executeAll` to run a query with several statements and get a `Result` for each of them.
-- Fix an untyped `double.nan`, `double.infinity` or `double.negativeInfinity` parameter (also inside a `List` or a `Point`) being rejected by the server (`invalid input syntax for type double precision: "'nan'"`): it was sent with SQL quotes.
+- Fix an untyped `double.nan`, `double.infinity` or `double.negativeInfinity` parameter being rejected by the server.
 
 ## 3.7.2
 
