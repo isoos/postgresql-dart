@@ -24,7 +24,7 @@ class PostgresTextEncoder {
     }
 
     if (input is double) {
-      return _encodeDouble(input);
+      return _encodeDouble(input, quoted: escapeStrings);
     }
 
     if (input is String) {
@@ -115,13 +115,18 @@ class PostgresTextEncoder {
     return value.toInt().toString();
   }
 
-  String _encodeDouble(double value) {
+  /// Writes `nan`, `infinity` and `-infinity` as a quoted SQL literal only
+  /// when [quoted]: a parameter value, an array element or a point coordinate
+  /// is not SQL, and Postgres rejects the quotes there.
+  String _encodeDouble(double value, {bool quoted = false}) {
+    String special(String text) => quoted ? "'$text'" : text;
+
     if (value.isNaN) {
-      return "'nan'";
+      return special('nan');
     }
 
     if (value.isInfinite) {
-      return value.isNegative ? "'-infinity'" : "'infinity'";
+      return special(value.isNegative ? '-infinity' : 'infinity');
     }
 
     return value.toString();

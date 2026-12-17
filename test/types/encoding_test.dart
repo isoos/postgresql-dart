@@ -1224,9 +1224,9 @@ void main() {
 
     test('Encode Double', () {
       final pairs = {
-        "'nan'": double.nan,
-        "'infinity'": double.infinity,
-        "'-infinity'": double.negativeInfinity,
+        'nan': double.nan,
+        'infinity': double.infinity,
+        '-infinity': double.negativeInfinity,
         '1.7976931348623157e+308': double.maxFinite,
         '5e-324': double.minPositive,
         '-0.0': -0.0,
@@ -1236,6 +1236,29 @@ void main() {
       pairs.forEach((k, v) {
         expect(encoder.convert(v, escapeStrings: false), k);
       });
+
+      // As an SQL literal, the special values are quoted.
+      expect(encoder.convert(double.nan), "'nan'");
+      expect(encoder.convert(double.infinity), "'infinity'");
+      expect(encoder.convert(double.negativeInfinity), "'-infinity'");
+    });
+
+    test('Encode special doubles in lists and points without SQL quotes', () {
+      // A parameter value is not SQL: `float8in` rejects `'nan'`.
+      expect(
+        encoder.convert([
+          1.5,
+          double.nan,
+          double.infinity,
+          double.negativeInfinity,
+          null,
+        ], escapeStrings: false),
+        '{1.5,nan,infinity,-infinity,NULL}',
+      );
+      expect(
+        encoder.convert(Point(double.nan, -double.infinity)),
+        '(nan, -infinity)',
+      );
     });
 
     test('Encode Int', () {
