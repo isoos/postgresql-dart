@@ -37,6 +37,7 @@ class TypeOid {
   static const lineSegment = 601;
   static const name = 19;
   static const numeric = 1700;
+  static const numericArray = 1231;
   static const numericRange = 3906;
   static const oid = 26;
   static const path = 602;
@@ -90,6 +91,7 @@ final _builtInTypes = <Type>{
   Type.timestampWithoutTimezone,
   Type.interval,
   Type.numeric,
+  Type.numericArray,
   Type.byteArray,
   Type.byteArrayArray,
   Type.date,
@@ -146,6 +148,7 @@ final _builtInCodecs = <int, Codec>{
   ),
   TypeOid.interval: GenericCodec(TypeOid.interval),
   TypeOid.numeric: GenericCodec(TypeOid.numeric),
+  TypeOid.numericArray: GenericCodec(TypeOid.numericArray),
   TypeOid.byteArray: GenericCodec(TypeOid.byteArray),
   TypeOid.byteArrayArray: GenericCodec(TypeOid.byteArrayArray),
   TypeOid.date: GenericCodec(TypeOid.date),
@@ -252,6 +255,7 @@ final _builtInTypeNames = <String, Type>{
   '_int2': Type.smallIntegerArray,
   '_int4': Type.integerArray,
   '_int8': Type.bigIntegerArray,
+  '_numeric': Type.numericArray,
   '_time': Type.timeArray,
   '_timestamp': Type.timestampArray,
   '_timestamptz': Type.timestampTzArray,

@@ -267,6 +267,12 @@ abstract class Type<T extends Object> {
   /// always returned as string.
   static const numeric = GenericType<Object>(TypeOid.numeric);
 
+  /// An array of arbitrary-precision numbers.
+  ///
+  /// Accepts flat or rectangular nested lists of [Type.numeric] values and
+  /// nulls. In binary results, non-null elements are returned as strings.
+  static const numericArray = GenericType<List<Object?>>(TypeOid.numericArray);
+
   /// Must be a [DateTime] (contains year, month and day only)
   static const date = GenericType<DateTime>(TypeOid.date);
 

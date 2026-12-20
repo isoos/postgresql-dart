@@ -582,6 +582,30 @@ class PostgresBinaryEncoder {
           );
         }
 
+      case TypeOid.numericArray:
+        {
+          if (input is List) {
+            final (:dimSizes, :flat) = _unnestArray(input);
+            const encoder = PostgresBinaryEncoder(TypeOid.numeric);
+            final elements = flat.map((element) {
+              return element == null
+                  ? null
+                  : encoder.convert(element, encoding);
+            }).toList();
+            return _writeFlatListBytes<Uint8List>(
+              dimSizes,
+              elements,
+              TypeOid.numeric,
+              (item) => item.length,
+              (writer, item) => writer.write(item),
+              encoding,
+            );
+          }
+          throw FormatException(
+            'Invalid type for parameter value. Expected: List Got: ${input.runtimeType}',
+          );
+        }
+
       case TypeOid.jsonbArray:
         {
           if (input is List) {
@@ -1206,6 +1230,12 @@ class PostgresBinaryDecoder {
         return readListBytes<double>(
           input,
           (reader, _) => reader.readFloat64(),
+        ).items;
+
+      case TypeOid.numericArray:
+        return readListBytes<String>(
+          input,
+          (reader, length) => _decodeNumeric(reader.read(length)),
         ).items;
 
       case TypeOid.jsonbArray:
