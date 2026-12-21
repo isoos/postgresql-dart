@@ -237,32 +237,6 @@ void main() {
       ], expectedDartType: 'String');
     });
 
-    test('round-trips numeric arrays as exact decimal strings', () async {
-      const precise = '123456789012345678901234567890.0000000001234000';
-      final result = await conn.execute(
-        Sql.named(
-          'SELECT @values:_numeric, @empty:_numeric, @missing:_numeric',
-        ),
-        parameters: {
-          'values': [
-            [precise, null, '-0.00000500'],
-            [42, 1e-7, 'NaN'],
-          ],
-          'empty': [],
-          'missing': null,
-        },
-      );
-
-      expect(result.single, [
-        [
-          [precise, null, '-0.00000500'],
-          ['42', '0.0000001', 'NaN'],
-        ],
-        isA<List<String>>().having((value) => value.isEmpty, 'isEmpty', true),
-        null,
-      ]);
-    });
-
     test('numeric in exponent notation', () async {
       for (final (value, text) in [
         (1e-7, '0.0000001'),

@@ -10,6 +10,7 @@
 - Add `Session.executeAll` to run a query with several statements and get a `Result` for each of them.
 - Fix an untyped `double.nan`, `double.infinity` or `double.negativeInfinity` parameter being rejected by the server.
 - Fix `infinity` in a `date[]`, `timestamp[]`, `timestamptz[]` or date/timestamp range returning a wrong date or throwing (closing the connection). It now decodes as `UndecodedBytes`, like a single `infinity`.
+- Decode binary `numeric[]` as a `List` of exact decimal strings (it was `UndecodedBytes`), and add `Type.numericArray` (`_numeric`) for binding numeric arrays.
 
 ## 3.7.2
 
