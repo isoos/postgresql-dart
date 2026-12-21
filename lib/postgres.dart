@@ -595,6 +595,37 @@ enum SslMode {
   bool get allowCleartextPassword => this == SslMode.disable;
 }
 
+/// Performs the TLS handshake on [encrypted] (the raw socket bytes) and returns
+/// the channel of the decrypted bytes.
+///
+/// It must verify the server certificate according to
+/// [TlsUpgradeContext.sslMode], honor the pause and resume of the returned
+/// stream, and close [encrypted] when the returned sink is closed. When
+/// [SessionSettings.connectTimeout] elapses, or the handshake fails,
+/// [encrypted] is closed and the upgrader should stop and release its
+/// resources. A channel it returns after that is closed through its sink.
+@experimental
+typedef TlsUpgrader =
+    Future<StreamChannel<List<int>>> Function(
+      StreamChannel<List<int>> encrypted,
+      TlsUpgradeContext context,
+    );
+
+/// The connection a [TlsUpgrader] upgrades.
+@experimental
+final class TlsUpgradeContext {
+  /// The server, e.g. for SNI and hostname verification.
+  final Endpoint endpoint;
+
+  /// The mode the server certificate must be verified for.
+  final SslMode sslMode;
+
+  /// The security context configured in the settings, if any.
+  final SecurityContext? securityContext;
+
+  TlsUpgradeContext(this.endpoint, this.sslMode, this.securityContext);
+}
+
 class ConnectionSettings extends SessionSettings {
   final String? applicationName;
   final String? timeZone;
@@ -649,6 +680,15 @@ class ConnectionSettings extends SessionSettings {
   /// It has no effect on Unix-domain socket connections.
   final KeepAliveSettings? keepAlive;
 
+  /// Replaces the `dart:io` TLS handshake, e.g. with a native implementation.
+  ///
+  /// Not used with [SslMode.disable]. Also used for cancel requests.
+  ///
+  /// The pool reuses a connection only for an equal upgrader, so pass a stable
+  /// function rather than a new closure each time.
+  @experimental
+  final TlsUpgrader? tlsUpgrader;
+
   const ConnectionSettings({
     this.applicationName,
     this.timeZone,
@@ -660,6 +700,7 @@ class ConnectionSettings extends SessionSettings {
     this.securityContext,
     this.onOpen,
     this.keepAlive,
+    this.tlsUpgrader,
     super.connectTimeout,
     super.queryTimeout,
     super.queryMode,

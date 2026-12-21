@@ -11,6 +11,7 @@
 - Fix an untyped `double.nan`, `double.infinity` or `double.negativeInfinity` parameter being rejected by the server.
 - Fix `infinity` in a `date[]`, `timestamp[]`, `timestamptz[]` or date/timestamp range returning a wrong date or throwing (closing the connection). It now decodes as `UndecodedBytes`, like a single `infinity`.
 - Decode binary `numeric[]` as a `List` of exact decimal strings (it was `UndecodedBytes`), and add `Type.numericArray` (`_numeric`) for binding numeric arrays.
+- Add `ConnectionSettings.tlsUpgrader` (experimental): a callback that performs the TLS handshake on the channel of the raw socket bytes, e.g. with a native TLS implementation. It is also used for cancel requests.
 
 ## 3.7.2
 
