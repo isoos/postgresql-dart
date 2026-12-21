@@ -18,6 +18,7 @@ import '../query/query_description.dart';
 import '../types/type_registry.dart';
 import 'channels.dart';
 import 'connection_info.dart';
+import 'connector.dart';
 import 'database_info.dart';
 import 'resolved_settings.dart';
 import 'session_state.dart';
@@ -382,9 +383,7 @@ class PgConnectionImplementation extends _PgSessionBase implements Connection {
     required CodecContext codecContext,
     StreamTransformer<Uint8List, Uint8List>? incomingBytesTransformer,
   }) async {
-    final result = await settings.connector(
-      ConnectorContext(endpoint, settings),
-    );
+    final result = await openTransport(endpoint, settings);
     var bytes = result.channel;
     if (incomingBytesTransformer != null) {
       bytes = StreamChannel<List<int>>(

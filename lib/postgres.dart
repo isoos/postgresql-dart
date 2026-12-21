@@ -9,7 +9,6 @@ import 'package:postgres/src/connection/connection_string.dart';
 import 'package:stream_channel/stream_channel.dart';
 
 import 'src/connection/connection.dart';
-import 'src/connection/connector.dart';
 import 'src/connection/replication.dart';
 import 'src/protocol/protocol.dart';
 import 'src/query/query_description.dart';
@@ -17,13 +16,6 @@ import 'src/types/type_registry.dart';
 import 'src/types/types.dart';
 
 export 'src/connection/connection_info.dart' show ConnectionInfo;
-export 'src/connection/connector.dart'
-    show
-        BaseConnector,
-        Connector,
-        ConnectorContext,
-        ConnectorResult,
-        rawSocketChannel;
 export 'src/connection/database_info.dart' show DatabaseInfo;
 export 'src/connection/replication.dart';
 export 'src/exceptions.dart'
@@ -603,6 +595,37 @@ enum SslMode {
   bool get allowCleartextPassword => this == SslMode.disable;
 }
 
+/// Performs the TLS handshake on [encrypted] (the raw socket bytes) and returns
+/// the channel of the decrypted bytes.
+///
+/// It must verify the server certificate according to
+/// [TlsUpgradeContext.sslMode], honor the pause and resume of the returned
+/// stream, and close [encrypted] when the returned sink is closed. When
+/// [SessionSettings.connectTimeout] elapses, or the handshake fails,
+/// [encrypted] is closed and the upgrader should stop and release its
+/// resources. A channel it returns after that is closed through its sink.
+@experimental
+typedef TlsUpgrader =
+    Future<StreamChannel<List<int>>> Function(
+      StreamChannel<List<int>> encrypted,
+      TlsUpgradeContext context,
+    );
+
+/// The connection a [TlsUpgrader] upgrades.
+@experimental
+final class TlsUpgradeContext {
+  /// The server, e.g. for SNI and hostname verification.
+  final Endpoint endpoint;
+
+  /// The mode the server certificate must be verified for.
+  final SslMode sslMode;
+
+  /// The security context configured in the settings, if any.
+  final SecurityContext? securityContext;
+
+  TlsUpgradeContext(this.endpoint, this.sslMode, this.securityContext);
+}
+
 class ConnectionSettings extends SessionSettings {
   final String? applicationName;
   final String? timeZone;
@@ -657,18 +680,14 @@ class ConnectionSettings extends SessionSettings {
   /// It has no effect on Unix-domain socket connections.
   final KeepAliveSettings? keepAlive;
 
-  /// Opens the byte-level transport to the server: the socket, the SSL
-  /// negotiation and the TLS handshake. It is also used for the channel that
-  /// sends a cancel request.
+  /// Replaces the `dart:io` TLS handshake, e.g. with a native implementation.
   ///
-  /// The default is [BaseConnector]. Extend it and override
-  /// [BaseConnector.upgradeToTls] to customize only the TLS upgrade, or provide
-  /// a function that returns any other transport (e.g. a tunnel).
+  /// Not used with [SslMode.disable]. Also used for cancel requests.
   ///
-  /// The pool only reuses a connection when its connector is equal to the
-  /// requested one, so pass a stable instance (or a top-level function)
-  /// rather than a new closure for each call.
-  final Connector? connector;
+  /// The pool reuses a connection only for an equal upgrader, so pass a stable
+  /// function rather than a new closure each time.
+  @experimental
+  final TlsUpgrader? tlsUpgrader;
 
   const ConnectionSettings({
     this.applicationName,
@@ -681,7 +700,7 @@ class ConnectionSettings extends SessionSettings {
     this.securityContext,
     this.onOpen,
     this.keepAlive,
-    this.connector,
+    this.tlsUpgrader,
     super.connectTimeout,
     super.queryTimeout,
     super.queryMode,

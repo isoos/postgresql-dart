@@ -108,7 +108,7 @@ class ResolvedConnectionSettings extends ResolvedSessionSettings
   @override
   final KeepAliveSettings keepAlive;
   @override
-  final Connector connector;
+  final TlsUpgrader? tlsUpgrader;
 
   ResolvedConnectionSettings(
     ConnectionSettings? super.settings,
@@ -129,10 +129,7 @@ class ResolvedConnectionSettings extends ResolvedSessionSettings
           settings?.typeRegistry ?? fallback?.typeRegistry ?? TypeRegistry(),
       onOpen = settings?.onOpen ?? fallback?.onOpen,
       keepAlive = _resolveKeepAlive(settings?.keepAlive, fallback?.keepAlive),
-      connector =
-          settings?.connector ??
-          fallback?.connector ??
-          const BaseConnector().call;
+      tlsUpgrader = settings?.tlsUpgrader ?? fallback?.tlsUpgrader;
 
   bool isMatchingConnection(ResolvedConnectionSettings other) {
     // `onOpen` deliberately isn't compared: it only runs once, when a
@@ -150,7 +147,7 @@ class ResolvedConnectionSettings extends ResolvedSessionSettings
         replicationMode == other.replicationMode &&
         typeRegistry == other.typeRegistry &&
         keepAlive == other.keepAlive &&
-        connector == other.connector;
+        tlsUpgrader == other.tlsUpgrader;
   }
 }
 
