@@ -138,7 +138,7 @@ Each `pool.execute` call borrows a connection and returns it to the pool.
 Separate calls may use different connections. For a transaction, use
 `pool.runTx` and execute all statements on the session passed to the callback.
 
-If you route queries by tenant, for example, use `Pool<String>.withSelector`
+If you route queries, for example by tenant, use `Pool<String>.withSelector`
 and pass the tenant ID as `locality` to `pool.run` or `pool.runTx`. The selector
 receives the ID in `context.locality` and chooses an endpoint.
 
