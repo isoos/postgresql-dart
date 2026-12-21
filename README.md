@@ -114,33 +114,24 @@ These additional parameters are supported by `Pool.withUrl()`:
 
 ## Connection pooling
 
-Create one pool for your application and close it on shutdown. Use `Pool<void>`
-when you don't need to choose a database based on the data being queried.
-Set `DATABASE_URL` to a PostgreSQL connection string as shown above.
+Create one pool per application and close it on shutdown. Use `Pool<void>`
+unless you need to pick an endpoint per query.
 
 ```dart
-import 'dart:io';
-
-import 'package:postgres/postgres.dart';
-
-Future<void> main() async {
-  final pool = Pool<void>.withUrl(Platform.environment['DATABASE_URL']!);
-  try {
-    final result = await pool.execute('SELECT current_database()');
-    print(result.single.first);
-  } finally {
-    await pool.close();
-  }
+final pool = Pool<void>.withUrl(Platform.environment['DATABASE_URL']!);
+try {
+  print((await pool.execute('SELECT current_database()')).single.first);
+} finally {
+  await pool.close();
 }
 ```
 
-Each `pool.execute` call borrows a connection and returns it to the pool.
-Separate calls may use different connections. For a transaction, use
-`pool.runTx` and execute all statements on the session passed to the callback.
+Each `pool.execute` call may use a different connection. For a transaction, use
+`pool.runTx` and run all statements on the session passed to the callback.
 
-If you route queries, for example by tenant, use `Pool<String>.withSelector`
-and pass the tenant ID as `locality` to `pool.run` or `pool.runTx`. The selector
-receives the ID in `context.locality` and chooses an endpoint.
+To route queries, for example by tenant, use `Pool<String>.withSelector` and
+pass the tenant ID as `locality` to `pool.run` or `pool.runTx`. The selector
+receives it as `context.locality` and chooses an endpoint.
 
 ## Custom type codecs
 
