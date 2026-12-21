@@ -114,8 +114,24 @@ These additional parameters are supported by `Pool.withUrl()`:
 
 ## Connection pooling
 
-The library supports connection pooling (and masking the connection pool as
-regular session executor).
+Create one pool per application and close it on shutdown. Use `Pool<void>`
+unless you need to pick an endpoint per query.
+
+```dart
+final pool = Pool<void>.withUrl(Platform.environment['DATABASE_URL']!);
+try {
+  print((await pool.execute('SELECT current_database()')).single.first);
+} finally {
+  await pool.close();
+}
+```
+
+Each `pool.execute` call may use a different connection. For a transaction, use
+`pool.runTx` and run all statements on the session passed to the callback.
+
+To route queries, for example by tenant, use `Pool<String>.withSelector` and
+pass the tenant ID as `locality` to `pool.run` or `pool.runTx`. The selector
+receives it as `context.locality` and chooses an endpoint.
 
 ## Custom type codecs
 
