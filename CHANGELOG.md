@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.8.1
+
+- Fix the pool keeping expired connections open until `maxConnectionCount` was reached: a connection over `maxConnectionAge`, `maxSessionUse` or `maxQueryCount` is now closed when it is returned to the pool, or before the next connection is opened if it expired while idle.
+
 ## 3.8.0
 
 - Fix a `date` (or `date[]`) parameter before 2000 with a time of day being stored a day late.
