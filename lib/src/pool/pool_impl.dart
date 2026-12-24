@@ -238,7 +238,10 @@ class PoolImplementation<L> implements Pool<L> {
         // well.
         if (connection != null) {
           connection._elapsedInUse += sw.elapsed;
-          if (_closing || !reuse || !connection.isOpen) {
+          if (_closing ||
+              !reuse ||
+              !connection.isOpen ||
+              connection._isExpired()) {
             await connection._dispose();
           } else if (connection._connection.isNotIdle) {
             // Never hand an open transaction to the next user of the pool.
@@ -309,6 +312,13 @@ class PoolImplementation<L> implements Pool<L> {
         throw PgException('The pool is closing, cannot open a connection.');
       }
       requireRemainingTimeout();
+      // Expired connections are never reused: close the ones that expired while
+      // idle, otherwise they stay open until the pool is full.
+      final expired = _connections
+          .where((c) => !c._isInUse && c._isExpired())
+          .toList();
+      await Future.wait(expired.map((c) => c._dispose()));
+
       while (_connections.length >= _maxConnectionCount) {
         final candidates = _connections
             .where((c) => c._isInUse == false)

@@ -11,15 +11,19 @@ class PoolSettings extends ConnectionSettings {
   final int? maxConnectionCount;
 
   /// The maximum duration a connection is kept open.
-  /// New sessions won't be scheduled after this limit is reached.
+  /// New sessions won't be scheduled after this limit is reached, and the
+  /// connection is closed when it is returned to the pool or, if it was idle,
+  /// before the pool opens its next connection.
   final Duration? maxConnectionAge;
 
   /// The maximum duration a connection is used by sessions.
-  /// New sessions won't be scheduled after this limit is reached.
+  /// New sessions won't be scheduled after this limit is reached, and the
+  /// connection is closed when it is returned to the pool.
   final Duration? maxSessionUse;
 
   /// The maximum number of queries to be run on a connection.
-  /// New sessions won't be scheduled after this limit is reached.
+  /// New sessions won't be scheduled after this limit is reached, and the
+  /// connection is closed when it is returned to the pool.
   final int? maxQueryCount;
 
   /// Whether a connection whose session state may have been changed (e.g. by
