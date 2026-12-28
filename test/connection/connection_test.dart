@@ -18,7 +18,7 @@ void main() {
       await expectLater(
         () => conn.execute('SELECT 1;'),
         throwsA(
-          isA<Exception>().having(
+          isA<ConnectionClosedException>().having(
             (e) => '$e',
             'text',
             contains(
@@ -476,7 +476,7 @@ void main() {
       try {
         await conn.execute('SELECT 1');
         fail('unreachable');
-      } on PgException catch (e) {
+      } on ConnectionClosedException catch (e) {
         expect(e.toString(), contains('connection is not open'));
       }
     });
