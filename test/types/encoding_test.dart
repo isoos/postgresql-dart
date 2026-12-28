@@ -471,15 +471,21 @@ void main() {
       );
     });
 
-    test('an empty array decodes as a list of its element type, as a '
-        'non-empty one does', () async {
+    test('an array decodes as List<T?> whether or not it is empty or has a '
+        'NULL', () async {
       final row = (await conn.execute(
-        "SELECT '{}'::text[], '{a}'::text[], '{}'::int4[], '{}'::bool[]",
+        "SELECT '{}'::text[], '{a}'::text[], '{}'::int4[], '{}'::bool[], "
+        "'{1,2}'::int4[], '{1,NULL}'::int4[], '{{1,2},{3,4}}'::int4[]",
       )).single;
-      expect(row[0], isA<List<String>>());
-      expect(row[1], isA<List<String>>());
-      expect(row[2], isA<List<int>>());
-      expect(row[3], isA<List<bool>>());
+      expect(row[0], _isExactly<List<String?>>());
+      expect(row[1], _isExactly<List<String?>>());
+      expect(row[2], _isExactly<List<int?>>());
+      expect(row[3], _isExactly<List<bool?>>());
+      expect(row[4], _isExactly<List<int?>>());
+      expect(row[5], _isExactly<List<int?>>());
+      final nested = row[6] as List;
+      expect(nested, _isExactly<List<Object?>>());
+      expect(nested.first, _isExactly<List<int?>>());
     });
 
     test('textArray', () async {
@@ -1372,22 +1378,38 @@ void main() {
         bytes,
       );
       expect(result, <int>[]);
+      expect(result, _isExactly<List<int?>>());
+    });
+
+    test('Decodes an array as List<T?> with or without a NULL', () {
+      final context = CodecContext.withDefaults();
+      for (final (elements, expected) in [
+        ([4, 1, 4, 2], [1, 2]),
+        ([4, 1, -1], [1, null]),
+      ]) {
+        final bytes = concatInt32s([1, 0, TypeOid.integer, 2, 1, ...elements]);
+        final result = PostgresBinaryDecoder.convert(
+          context,
+          TypeOid.integerArray,
+          bytes,
+        );
+        expect(result, expected);
+        expect(result, _isExactly<List<int?>>());
+      }
     });
 
     for (final (typeOid, elementOid, matcher) in [
-      (TypeOid.integerArray, TypeOid.integer, isA<List<int>>()),
-      (TypeOid.bigIntegerArray, TypeOid.bigInteger, isA<List<int>>()),
-      (TypeOid.textArray, TypeOid.text, isA<List<String>>()),
-      (TypeOid.varCharArray, TypeOid.varChar, isA<List<String>>()),
-      (TypeOid.booleanArray, TypeOid.boolean, isA<List<bool>>()),
-      (TypeOid.doubleArray, TypeOid.double, isA<List<double>>()),
-      (TypeOid.uuidArray, TypeOid.uuid, isA<List<String>>()),
+      (TypeOid.integerArray, TypeOid.integer, _isExactly<List<int?>>()),
+      (TypeOid.bigIntegerArray, TypeOid.bigInteger, _isExactly<List<int?>>()),
+      (TypeOid.textArray, TypeOid.text, _isExactly<List<String?>>()),
+      (TypeOid.varCharArray, TypeOid.varChar, _isExactly<List<String?>>()),
+      (TypeOid.booleanArray, TypeOid.boolean, _isExactly<List<bool?>>()),
+      (TypeOid.doubleArray, TypeOid.double, _isExactly<List<double?>>()),
+      (TypeOid.uuidArray, TypeOid.uuid, _isExactly<List<String?>>()),
     ]) {
-      test('An empty array (oid $typeOid) keeps its element type, so a cast '
-          'that holds for a non-empty one holds for it too', () {
+      test('An empty array (oid $typeOid) decodes as List<T?>', () {
         final context = CodecContext.withDefaults();
-        // Postgres's wire format for an empty array: ndim=0, flags=0,
-        // elemtype, and no dimensions.
+        // Empty array: ndim=0, flags=0, elemtype.
         final bytes = concatInt32s([0, 0, elementOid]);
         final result = PostgresBinaryDecoder.convert(context, typeOid, bytes);
         expect(result, matcher);
@@ -1645,3 +1667,9 @@ void main() {
     }
   });
 }
+
+/// Matches a list whose runtime type is exactly [T] (e.g. not a `CastList`).
+Matcher _isExactly<T extends List>() => predicate<Object?>(
+  (v) => v.runtimeType.toString() == T.toString(),
+  'has runtime type $T',
+);

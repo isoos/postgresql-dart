@@ -203,9 +203,9 @@ void main() {
       expect(row1[21], equals(<String>[]));
       expect(row1[22], equals(<double>[]));
       expect(row1[23], equals([]));
-      expect(row1[24] is List<String>, true);
+      expect(row1[24] is List<String?>, true);
       expect(row1[24], equals(['a', 'b', 'c', 'd', 'e', 'f']));
-      expect(row1[25] is List<bool>, true);
+      expect(row1[25] is List<bool?>, true);
       expect(row1[25], equals([true, false, false]));
 
       // upper bound row
@@ -255,9 +255,9 @@ void main() {
           {'a': 'b'},
         ]),
       );
-      expect(row2[24] is List<String>, true);
+      expect(row2[24] is List<String?>, true);
       expect(row2[24], equals(['a', 'b', 'c', 'd', 'e', 'f']));
-      expect(row2[25] is List<bool>, true);
+      expect(row2[25] is List<bool?>, true);
       expect(row2[25], equals([false, false, true]));
 
       // all null row
