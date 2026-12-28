@@ -22,9 +22,8 @@ class PoolImplementation<L> implements Pool<L> {
   final ResolvedPoolSettings _settings;
 
   final _connections = <_PoolConnection>[];
-  // Background work that `close()` waits for: connect attempts that timed out
-  // but may still complete, and idle connections being closed because they
-  // expired or died (see `_selectOrCreate`).
+  // Background work `close()` waits for: timed-out connect attempts that may
+  // still complete, and expired or dead idle connections being closed.
   final _pendingLateConnects = <Future<void>>{};
   late final _maxConnectionCount = _settings.maxConnectionCount;
   late final _semaphore = pool.Pool(_maxConnectionCount);
@@ -313,8 +312,8 @@ class PoolImplementation<L> implements Pool<L> {
         throw PgException('The pool is closing, cannot open a connection.');
       }
       requireRemainingTimeout();
-      // Expired or dead idle connections are never reused: close them in the
-      // background, otherwise they stay open until the pool is full.
+      // Close expired or dead idle connections instead of keeping them until
+      // the pool is full.
       for (final c in _connections.toList()) {
         if (!c._isInUse && (c._isExpired() || !c.isOpen)) {
           late final Future<void> cleanup;

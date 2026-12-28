@@ -36,7 +36,6 @@ void main() {
     Future<int> pidOf(Session session) async =>
         (await session.execute('SELECT pg_backend_pid()')).single.single as int;
 
-    /// The backends the pool has open, as the server sees them.
     Future<Set<int>> openPids() async {
       final rows = await observer.execute(
         "SELECT pid FROM pg_stat_activity WHERE application_name = 'expired_test'",
@@ -56,7 +55,6 @@ void main() {
       expect(pids, expected);
     }
 
-    /// Opens [count] connections by using them at the same time.
     Future<Set<int>> burst(Pool pool, int count) async {
       final allConnected = Completer<void>();
       final pids = <int>{};
@@ -76,7 +74,6 @@ void main() {
       final used = <int>{};
       for (var i = 0; i < 5; i++) {
         used.add(await pidOf(pool));
-        // Expires while idle.
         await Future.delayed(Duration(milliseconds: 700));
       }
       final last = await pidOf(pool);
@@ -102,7 +99,7 @@ void main() {
         final pid = await pidOf(c);
         await Future.delayed(Duration(milliseconds: 1200));
 
-        // Opening another connection leaves the expired one alone while in use.
+        // An expired connection in use is left alone.
         final other = await pidOf(pool);
         await expectOpenPids({pid, other});
         expect(await pidOf(c), pid);
