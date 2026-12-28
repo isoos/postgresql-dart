@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.8.1
+
+- Fix the pool keeping expired connections open until `maxConnectionCount` was reached.
+
 ## 3.8.0
 
 - Fix a `date` (or `date[]`) parameter before 2000 with a time of day being stored a day late.
