@@ -12,7 +12,7 @@ class PoolSettings extends ConnectionSettings {
 
   /// The maximum duration a connection is kept open.
   /// New sessions won't be scheduled after this limit is reached, and the
-  /// connection is closed when returned (or, if idle, on the next connect).
+  /// connection is closed when returned, or by a periodic check if it is idle.
   final Duration? maxConnectionAge;
 
   /// The maximum duration a connection is used by sessions.

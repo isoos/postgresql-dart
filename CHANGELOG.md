@@ -3,6 +3,7 @@
 ## 3.8.1
 
 - Fix the pool keeping expired connections open until `maxConnectionCount` was reached.
+  A periodic check now also closes connections that expire while idle in an unused pool.
 
 ## 3.8.0
 
