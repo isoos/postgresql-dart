@@ -7,6 +7,7 @@ import 'package:buffer/buffer.dart';
 import '../protocol/buffer.dart';
 import 'codec.dart';
 import 'geo_types.dart';
+import 'network_types.dart';
 import 'range_types.dart';
 import 'time_converters.dart';
 import 'type_registry.dart';
@@ -288,6 +289,43 @@ class PostgresBinaryEncoder {
             'Invalid type for parameter value. Expected: List<String?> Got: ${input.runtimeType}',
           );
         }
+
+      case TypeOid.inet:
+        return encodeInetBinary(_expect<Inet>(input));
+      case TypeOid.cidr:
+        return encodeCidrBinary(_expect<Cidr>(input));
+      case TypeOid.macaddr:
+        return _encodeMac(input, 6);
+      case TypeOid.macaddr8:
+        return _encodeMac(input, 8);
+      case TypeOid.inetArray:
+        return _writeNetworkArray<Inet>(
+          input,
+          TypeOid.inet,
+          encodeInetBinary,
+          encoding,
+        );
+      case TypeOid.cidrArray:
+        return _writeNetworkArray<Cidr>(
+          input,
+          TypeOid.cidr,
+          encodeCidrBinary,
+          encoding,
+        );
+      case TypeOid.macaddrArray:
+        return _writeNetworkArray<MacAddress>(
+          input,
+          TypeOid.macaddr,
+          (v) => _encodeMac(v, 6),
+          encoding,
+        );
+      case TypeOid.macaddr8Array:
+        return _writeNetworkArray<MacAddress>(
+          input,
+          TypeOid.macaddr8,
+          (v) => _encodeMac(v, 8),
+          encoding,
+        );
 
       case TypeOid.point:
         {
@@ -798,6 +836,43 @@ class PostgresBinaryEncoder {
     );
   }
 
+  static T _expect<T>(Object? input) {
+    if (input is T) return input;
+    throw FormatException(
+      'Invalid type for parameter value. Expected: $T Got: ${input.runtimeType}',
+    );
+  }
+
+  static Uint8List _encodeMac(Object? input, int length) {
+    final bytes = _expect<MacAddress>(input).bytes;
+    if (bytes.length != length) {
+      throw FormatException('Expected a MAC address of $length bytes.');
+    }
+    return bytes;
+  }
+
+  Uint8List _writeNetworkArray<V>(
+    Object? input,
+    int elementOid,
+    Uint8List Function(V item) encodeItem,
+    Encoding encoding,
+  ) {
+    if (input is! List) {
+      throw FormatException(
+        'Invalid type for parameter value. Expected: List<$V?> Got: ${input.runtimeType}',
+      );
+    }
+    final encoded = Map<V, Uint8List>.identity();
+    Uint8List encode(V item) => encoded[item] ??= encodeItem(item);
+    return _writeListBytes<V>(
+      input,
+      elementOid,
+      (item) => encode(item).length,
+      (writer, item) => writer.write(encode(item)),
+      encoding,
+    );
+  }
+
   /// Encode String / double / int to numeric / decimal  without loosing precision.
   /// Compare implementation: https://github.com/frohoff/jdk8u-dev-jdk/blob/da0da73ab82ed714dc5be94acd2f0d00fbdfe2e9/src/share/classes/java/math/BigDecimal.java#L409
   Uint8List _encodeNumeric(String value, Encoding encoding) {
@@ -1116,6 +1191,30 @@ class PostgresBinaryDecoder {
         return readListBytes<String>(
           input,
           (reader, _) => _decodeUuid(reader.read(16)),
+        ).items;
+
+      case TypeOid.inet:
+        return decodeInetBinary(input);
+      case TypeOid.cidr:
+        return decodeCidrBinary(input);
+      case TypeOid.macaddr:
+      case TypeOid.macaddr8:
+        return MacAddress(input);
+      case TypeOid.inetArray:
+        return readListBytes<Inet>(
+          input,
+          (reader, length) => decodeInetBinary(reader.read(length)),
+        ).items;
+      case TypeOid.cidrArray:
+        return readListBytes<Cidr>(
+          input,
+          (reader, length) => decodeCidrBinary(reader.read(length)),
+        ).items;
+      case TypeOid.macaddrArray:
+      case TypeOid.macaddr8Array:
+        return readListBytes<MacAddress>(
+          input,
+          (reader, length) => MacAddress(reader.read(length)),
         ).items;
 
       case TypeOid.regtype:

@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import '../exceptions.dart';
 import 'codec.dart';
 import 'geo_types.dart';
+import 'network_types.dart';
 import 'type_registry.dart';
 import 'types.dart';
 
@@ -45,6 +46,10 @@ class PostgresTextEncoder {
 
     if (input is Point) {
       return _encodePoint(input);
+    }
+
+    if (_isNetworkValue(input)) {
+      return _encodeString(input.toString(), escapeStrings);
     }
 
     if (input is Uint8List) {
@@ -286,7 +291,11 @@ class PostgresTextEncoder {
       })).join(',')}}';
     }
 
-    if (type == Map) {
+    if (type == Inet || type == Cidr || type == MacAddress) {
+      return '{${value.map((s) => encodeElement(s, (v) => _quoteArrayElement(v.toString()))).join(',')}}';
+    }
+
+    if (type == Map && !nonNullValues.any(_isNetworkValue)) {
       return '{${value.map((s) => encodeElement(s, (v) {
         final escaped = json.encode(v).replaceAll(r'\', r'\\').replaceAll('"', r'\"');
         return '"$escaped"';
@@ -295,6 +304,45 @@ class PostgresTextEncoder {
 
     throw PgException("Could not infer array type of value '$value'.");
   }
+}
+
+bool _isNetworkValue(Object? value) =>
+    value is Inet || value is Cidr || value is MacAddress;
+
+String _quoteArrayElement(String text) =>
+    '"${text.replaceAll(r'\', r'\\').replaceAll('"', r'\"')}"';
+
+/// Parses the text of a one-dimensional array, e.g. `{a,"b c",NULL}`, into its
+/// elements (`null` for `NULL`). Returns `null` if the text is not in that
+/// form (e.g. a multidimensional array).
+List<String?>? _parseArrayText(String text) {
+  if (!text.startsWith('{') || !text.endsWith('}')) return null;
+  final items = <String?>[];
+  var i = 1;
+  final end = text.length - 1;
+  if (i == end) return items;
+  while (i < end) {
+    if (text[i] == '{') return null;
+    final item = StringBuffer();
+    var quoted = false;
+    if (text[i] == '"') {
+      quoted = true;
+      i++;
+      while (i < end && text[i] != '"') {
+        if (text[i] == r'\') i++;
+        item.write(text[i++]);
+      }
+      i++;
+    } else {
+      while (i < end && text[i] != ',') {
+        item.write(text[i++]);
+      }
+    }
+    final value = item.toString();
+    items.add(!quoted && value.toUpperCase() == 'NULL' ? null : value);
+    i++;
+  }
+  return items;
 }
 
 /// Whether [text] is Postgres's `infinity`/`-infinity` date/timestamp text.
@@ -403,6 +451,43 @@ class PostgresTextDecoder {
       case TypeOid.json:
       case TypeOid.jsonb:
         return jsonDecode(asText());
+
+      case TypeOid.inet:
+        return Inet.parse(asText());
+      case TypeOid.cidr:
+        return Cidr.parse(asText());
+      case TypeOid.macaddr:
+      case TypeOid.macaddr8:
+        return MacAddress.parse(asText());
+
+      case TypeOid.inetArray:
+      case TypeOid.cidrArray:
+      case TypeOid.macaddrArray:
+      case TypeOid.macaddr8Array:
+        final items = _parseArrayText(asText());
+        if (items != null) {
+          List<T?> decode<T>(int elementOid) => [
+            for (final item in items)
+              item == null
+                  ? null
+                  : convert(
+                          context,
+                          elementOid,
+                          Uint8List.fromList(context.encoding.encode(item)),
+                        )
+                        as T,
+          ];
+          switch (typeOid) {
+            case TypeOid.inetArray:
+              return decode<Inet>(TypeOid.inet);
+            case TypeOid.cidrArray:
+              return decode<Cidr>(TypeOid.cidr);
+            case TypeOid.macaddrArray:
+              return decode<MacAddress>(TypeOid.macaddr);
+            default:
+              return decode<MacAddress>(TypeOid.macaddr8);
+          }
+        }
 
       case TypeOid.interval:
       case TypeOid.byteArray:
