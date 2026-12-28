@@ -8,6 +8,7 @@
 
 **Other changes:**
 
+- Support for the `inet`, `cidr`, `macaddr` and `macaddr8` types (and their arrays) with the new `Inet`, `Cidr` and `MacAddress` classes.
 - Fix the pool keeping expired connections open until `maxConnectionCount` was reached.
 - A periodic check now also closes connections that expire while idle in an unused pool.
 

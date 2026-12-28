@@ -8,6 +8,7 @@ import 'package:meta/meta.dart';
 
 import 'generic_type.dart';
 import 'geo_types.dart';
+import 'network_types.dart';
 import 'range_types.dart';
 import 'text_search.dart';
 import 'type_registry.dart';
@@ -311,6 +312,34 @@ abstract class Type<T extends Object> {
 
   /// Must be a [List<String>].
   static const uuidArray = GenericType<List<String>>(TypeOid.uuidArray);
+
+  /// Must be an [Inet].
+  static const inet = GenericType<Inet>(TypeOid.inet);
+
+  /// Must be a [List<Inet>].
+  static const inetArray = GenericType<List<Inet>>(TypeOid.inetArray);
+
+  /// Must be a [Cidr].
+  static const cidr = GenericType<Cidr>(TypeOid.cidr);
+
+  /// Must be a [List<Cidr>].
+  static const cidrArray = GenericType<List<Cidr>>(TypeOid.cidrArray);
+
+  /// Must be a [MacAddress] with 6 bytes.
+  static const macaddr = GenericType<MacAddress>(TypeOid.macaddr);
+
+  /// Must be a [List<MacAddress>] (6 bytes each).
+  static const macaddrArray = GenericType<List<MacAddress>>(
+    TypeOid.macaddrArray,
+  );
+
+  /// Must be a [MacAddress] with 8 bytes.
+  static const macaddr8 = GenericType<MacAddress>(TypeOid.macaddr8);
+
+  /// Must be a [List<MacAddress>] (8 bytes each).
+  static const macaddr8Array = GenericType<List<MacAddress>>(
+    TypeOid.macaddr8Array,
+  );
 
   /// Must be a [Point]
   static const point = GenericType<Point>(TypeOid.point);

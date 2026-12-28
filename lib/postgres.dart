@@ -30,6 +30,7 @@ export 'src/pool/pool_api.dart';
 export 'src/types/codec.dart'
     show Codec, CodecContext, EncodedValue, EncoderFn, EncodingFormat;
 export 'src/types/geo_types.dart';
+export 'src/types/network_types.dart' show Inet, Cidr, MacAddress;
 export 'src/types/range_types.dart';
 export 'src/types/text_search.dart'
     show TsVector, TsWord, TsWordPos, TsWeight, TsQuery;

@@ -29,6 +29,14 @@ class TypeOid {
   static const integer = 23;
   static const integerArray = 1007;
   static const integerRange = 3904;
+  static const inet = 869;
+  static const inetArray = 1041;
+  static const cidr = 650;
+  static const cidrArray = 651;
+  static const macaddr = 829;
+  static const macaddrArray = 1040;
+  static const macaddr8 = 774;
+  static const macaddr8Array = 775;
   static const interval = 1186;
   static const json = 114;
   static const jsonb = 3802;
@@ -127,6 +135,14 @@ final _builtInTypes = <Type>{
   Type.timestampTzRange,
   Type.tsvector,
   Type.tsquery,
+  Type.inet,
+  Type.inetArray,
+  Type.cidr,
+  Type.cidrArray,
+  Type.macaddr,
+  Type.macaddrArray,
+  Type.macaddr8,
+  Type.macaddr8Array,
 };
 
 final _builtInCodecs = <int, Codec>{
@@ -186,6 +202,14 @@ final _builtInCodecs = <int, Codec>{
   TypeOid.timestampTzRange: GenericCodec(TypeOid.timestampTzRange),
   TypeOid.tsvector: TsVectorCodec(),
   TypeOid.tsquery: TsQueryCodec(),
+  TypeOid.inet: GenericCodec(TypeOid.inet),
+  TypeOid.inetArray: GenericCodec(TypeOid.inetArray),
+  TypeOid.cidr: GenericCodec(TypeOid.cidr),
+  TypeOid.cidrArray: GenericCodec(TypeOid.cidrArray),
+  TypeOid.macaddr: GenericCodec(TypeOid.macaddr),
+  TypeOid.macaddrArray: GenericCodec(TypeOid.macaddrArray),
+  TypeOid.macaddr8: GenericCodec(TypeOid.macaddr8),
+  TypeOid.macaddr8Array: GenericCodec(TypeOid.macaddr8Array),
 };
 
 class _ObjectIdentifierCodec extends Codec {
@@ -249,6 +273,10 @@ final _builtInTypeNames = <String, Type>{
   'tsvector': Type.tsvector,
   'varchar': Type.varChar,
   'uuid': Type.uuid,
+  'inet': Type.inet,
+  'cidr': Type.cidr,
+  'macaddr': Type.macaddr,
+  'macaddr8': Type.macaddr8,
   '_bool': Type.booleanArray,
   '_date': Type.dateArray,
   '_float8': Type.doubleArray,
@@ -262,6 +290,10 @@ final _builtInTypeNames = <String, Type>{
   '_jsonb': Type.jsonbArray,
   '_text': Type.textArray,
   '_uuid': Type.uuidArray,
+  '_inet': Type.inetArray,
+  '_cidr': Type.cidrArray,
+  '_macaddr': Type.macaddrArray,
+  '_macaddr8': Type.macaddr8Array,
   '_varchar': Type.varCharArray,
 };
 
