@@ -5,6 +5,7 @@
 **Behavior changes:**
 
 - arrays always decode as nullable item type (`List<T?>`), instead of a type depending on whether they hold a `NULL`. Use `as List<int?>` instead of `as List<int>`.
+- New `ConnectionClosedException` for closed or lost connections.
 
 **Other changes:**
 

@@ -21,6 +21,7 @@ export 'src/connection/replication.dart';
 export 'src/exceptions.dart'
     show
         BadCertificateException,
+        ConnectionClosedException,
         Severity,
         PgException,
         ServerException,

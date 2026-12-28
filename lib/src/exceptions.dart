@@ -80,6 +80,11 @@ class PgException implements Exception {
   String toString() => '$severity $message';
 }
 
+/// Thrown when the connection is closed, closing or was lost.
+class ConnectionClosedException extends PgException {
+  ConnectionClosedException(super.message, {super.severity});
+}
+
 /// Exception thrown when server certificate validate failed.
 class BadCertificateException extends PgException {
   final X509Certificate certificate;

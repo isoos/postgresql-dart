@@ -81,7 +81,7 @@ abstract class _PgSessionBase implements Session {
           );
     } else if (_connection._isClosing) {
       throw _connection._closeError ??
-          PgException('Connection is closing down');
+          ConnectionClosedException('Connection is closing down');
     }
   }
 
@@ -134,7 +134,7 @@ abstract class _PgSessionBase implements Session {
   void _verifyStateBeforeQuery() {
     if (_connection._isClosing || _sessionClosed) {
       throw _connection._closeError ??
-          PgException(
+          ConnectionClosedException(
             'Attempting to execute query, but connection is not open.',
           );
     }
@@ -498,7 +498,7 @@ class PgConnectionImplementation extends _PgSessionBase implements Connection {
       _handleMessage,
       onDone: _socketClosed,
       onError: (e, s) {
-        _close(true, PgException('Socket error: $e'), socketIsBroken: true);
+        _close(true, ConnectionClosedException('Socket error: $e'), socketIsBroken: true);
       },
     );
   }
@@ -514,7 +514,7 @@ class PgConnectionImplementation extends _PgSessionBase implements Connection {
   void _send(Message message) {
     if (_isClosing) {
       throw _closeError ??
-          PgException(
+          ConnectionClosedException(
             'Unable to send message: the connection is closing or already '
             'closed.',
           );
@@ -523,7 +523,7 @@ class PgConnectionImplementation extends _PgSessionBase implements Connection {
       _channel.sink.add(message);
     } on StateError catch (e) {
       _socketIsBroken = true;
-      throw PgException(
+      throw ConnectionClosedException(
         'Unable to send message: the connection to the server was closed '
         'unexpectedly. ($e)',
       );
@@ -554,7 +554,7 @@ class PgConnectionImplementation extends _PgSessionBase implements Connection {
   Future<void> _socketClosed() async {
     await _close(
       true,
-      PgException(
+      ConnectionClosedException(
         'The underlying socket to Postgres has been closed unexpectedly.',
       ),
       socketIsBroken: true,
@@ -832,7 +832,7 @@ class PgConnectionImplementation extends _PgSessionBase implements Connection {
 
   @override
   Future<void> close({bool force = false}) async {
-    final ex = force ? PgException('Connection closed.') : null;
+    final ex = force ? ConnectionClosedException('Connection closed.') : null;
     await _close(force, ex);
   }
 
