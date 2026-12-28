@@ -93,6 +93,13 @@ void main() {
       await expectOpenPids({pid});
     });
 
+    test('unused pool closes expired idle connections on its own', () async {
+      final pool = await open(maxConnectionAge: Duration(seconds: 2));
+      final pids = await burst(pool, 3);
+      await expectOpenPids(pids);
+      await expectOpenPids({});
+    });
+
     test('connection that expires in use is closed when returned', () async {
       final pool = await open(maxConnectionAge: Duration(seconds: 1));
       final other = await pool.withConnection((c) async {

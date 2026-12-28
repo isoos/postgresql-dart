@@ -29,6 +29,7 @@ class PoolImplementation<L> implements Pool<L> {
   late final _semaphore = pool.Pool(_maxConnectionCount);
   late final _connectLock = pool.Pool(1);
   bool _closing = false;
+  Timer? _sweepTimer;
 
   PoolImplementation(this._selector, PoolSettings? settings)
     : _settings = ResolvedPoolSettings(settings);
@@ -42,6 +43,8 @@ class PoolImplementation<L> implements Pool<L> {
   @override
   Future<void> close({bool force = false}) async {
     _closing = true;
+    _sweepTimer?.cancel();
+    _sweepTimer = null;
     final semaphoreFuture = _semaphore.close();
 
     // A call that acquired a permit before `_closing` was set may still be
@@ -265,6 +268,40 @@ class PoolImplementation<L> implements Pool<L> {
     }
   }
 
+  /// Closes expired or dead idle connections in the background.
+  void _closeExpiredIdle() {
+    for (final c in _connections.toList()) {
+      if (!c._isInUse && (c._isExpired() || !c.isOpen)) {
+        late final Future<void> cleanup;
+        cleanup = c
+            ._dispose()
+            .catchError((_) {})
+            .whenComplete(() => _pendingLateConnects.remove(cleanup));
+        _pendingLateConnects.add(cleanup);
+      }
+    }
+  }
+
+  /// Periodically closes connections that expire while idle, so an unused pool
+  /// doesn't keep them open. The timer runs only while the pool has connections.
+  void _startSweepTimer() {
+    if (_sweepTimer != null || _closing) return;
+    final age = _settings.maxConnectionAge;
+    var interval = age ~/ 4;
+    if (interval < const Duration(seconds: 1)) {
+      interval = const Duration(seconds: 1);
+    } else if (interval > const Duration(minutes: 1)) {
+      interval = const Duration(minutes: 1);
+    }
+    _sweepTimer = Timer.periodic(interval, (timer) {
+      _closeExpiredIdle();
+      if (_connections.isEmpty && _pendingLateConnects.isEmpty) {
+        timer.cancel();
+        _sweepTimer = null;
+      }
+    });
+  }
+
   Future<_PoolConnection> _selectOrCreate(
     Endpoint endpoint,
     ResolvedConnectionSettings settings,
@@ -312,18 +349,7 @@ class PoolImplementation<L> implements Pool<L> {
         throw PgException('The pool is closing, cannot open a connection.');
       }
       requireRemainingTimeout();
-      // Close expired or dead idle connections instead of keeping them until
-      // the pool is full.
-      for (final c in _connections.toList()) {
-        if (!c._isInUse && (c._isExpired() || !c.isOpen)) {
-          late final Future<void> cleanup;
-          cleanup = c
-              ._dispose()
-              .catchError((_) {})
-              .whenComplete(() => _pendingLateConnects.remove(cleanup));
-          _pendingLateConnects.add(cleanup);
-        }
-      }
+      _closeExpiredIdle();
 
       while (_connections.length >= _maxConnectionCount) {
         final candidates = _connections
@@ -369,6 +395,7 @@ class PoolImplementation<L> implements Pool<L> {
       //       flag is set, otherwise race conditions may create conflicts or
       //       pool close may miss the connection.
       _connections.add(newc);
+      _startSweepTimer();
       return newc;
     });
   }
