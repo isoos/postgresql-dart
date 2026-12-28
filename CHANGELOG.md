@@ -1,9 +1,15 @@
 # Changelog
 
-## 3.8.1
+## 3.9.0
+
+**Behavior changes:**
+
+- arrays always decode as nullable item type (`List<T?>`), instead of a type depending on whether they hold a `NULL`. Use `as List<int?>` instead of `as List<int>`.
+
+**Other changes:**
 
 - Fix the pool keeping expired connections open until `maxConnectionCount` was reached.
-  A periodic check now also closes connections that expire while idle in an unused pool.
+- A periodic check now also closes connections that expire while idle in an unused pool.
 
 ## 3.8.0
 

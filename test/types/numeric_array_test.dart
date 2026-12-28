@@ -37,7 +37,7 @@ void main() {
           [precise, null, '-0.00000500'],
           ['42', '0.0000001', 'NaN'],
         ],
-        isA<List<String>>().having((value) => value.isEmpty, 'isEmpty', true),
+        isA<List<String?>>().having((value) => value.isEmpty, 'isEmpty', true),
         null,
       ]);
     });

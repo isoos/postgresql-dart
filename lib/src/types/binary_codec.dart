@@ -1297,9 +1297,9 @@ class PostgresBinaryDecoder {
     Uint8List data,
     V Function(ByteDataReader reader, int length) valueDecoder,
   ) {
-    // An empty array keeps its element type, as a non-empty one does.
+    // Always `List<V?>`, so the runtime type does not depend on the content.
     if (data.length < 12) {
-      return (items: <V>[], sqlNulls: <bool>[]);
+      return (items: <V?>[], sqlNulls: <bool>[]);
     }
 
     final reader = ByteDataReader()..add(data);
@@ -1307,7 +1307,7 @@ class PostgresBinaryDecoder {
     reader.read(8); // flags (has-null) + element type oid
 
     if (ndim <= 0) {
-      return (items: <V>[], sqlNulls: <bool>[]);
+      return (items: <V?>[], sqlNulls: <bool>[]);
     }
 
     // One (size, lower bound) pair per dimension; the lower bound has no
@@ -1322,29 +1322,25 @@ class PostgresBinaryDecoder {
 
     final decoded = <V?>[];
     final sqlNulls = <bool>[];
-    bool hasNull = false;
     for (var i = 0; i < totalCount; i++) {
       final len = reader.readInt32();
       if (len == -1) {
         decoded.add(null);
         sqlNulls.add(true);
-        hasNull = true;
       } else {
         final v = valueDecoder(reader, len);
         decoded.add(v);
         sqlNulls.add(false);
-        hasNull = hasNull || (v == null);
       }
     }
 
-    final flat = hasNull ? decoded : decoded.cast<V>();
     if (ndim == 1) {
-      return (items: flat, sqlNulls: sqlNulls);
+      return (items: decoded, sqlNulls: sqlNulls);
     }
 
     // Fold the flat, row-major elements into nested lists, last dimension
     // first (it varies fastest on the wire).
-    List<Object?> grouped = flat;
+    List<Object?> grouped = decoded;
     for (var d = dimSizes.length - 1; d > 0; d--) {
       final groupSize = dimSizes[d];
       final next = <Object?>[];
