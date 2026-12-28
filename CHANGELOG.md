@@ -2,7 +2,7 @@
 
 ## 3.8.1
 
-- Fix the pool keeping expired connections open until `maxConnectionCount` was reached: a connection over `maxConnectionAge`, `maxSessionUse` or `maxQueryCount` is now closed when it is returned to the pool, or before the next connection is opened if it expired while idle.
+- Fix the pool keeping expired connections open until `maxConnectionCount` was reached.
 
 ## 3.8.0
 

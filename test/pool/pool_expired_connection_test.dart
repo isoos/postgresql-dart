@@ -72,12 +72,12 @@ void main() {
     }
 
     test('sequential use does not accumulate connections', () async {
-      final pool = await open(maxConnectionAge: Duration(milliseconds: 200));
+      final pool = await open(maxConnectionAge: Duration(milliseconds: 500));
       final used = <int>{};
       for (var i = 0; i < 5; i++) {
         used.add(await pidOf(pool));
         // Expires while idle.
-        await Future.delayed(Duration(milliseconds: 300));
+        await Future.delayed(Duration(milliseconds: 700));
       }
       final last = await pidOf(pool);
       expect(used, hasLength(5));
@@ -90,17 +90,17 @@ void main() {
       final pids = await burst(pool, 5);
       await expectOpenPids(pids);
 
-      await Future.delayed(Duration(milliseconds: 2100));
+      await Future.delayed(Duration(milliseconds: 2500));
       final pid = await pidOf(pool);
       expect(pids, isNot(contains(pid)));
       await expectOpenPids({pid});
     });
 
     test('connection that expires in use is closed when returned', () async {
-      final pool = await open(maxConnectionAge: Duration(milliseconds: 500));
+      final pool = await open(maxConnectionAge: Duration(seconds: 1));
       final other = await pool.withConnection((c) async {
         final pid = await pidOf(c);
-        await Future.delayed(Duration(milliseconds: 600));
+        await Future.delayed(Duration(milliseconds: 1200));
 
         // Opening another connection leaves the expired one alone while in use.
         final other = await pidOf(pool);
@@ -112,10 +112,10 @@ void main() {
     });
 
     test('maxSessionUse closes the connection when returned', () async {
-      final pool = await open(maxSessionUse: Duration(milliseconds: 200));
+      final pool = await open(maxSessionUse: Duration(milliseconds: 300));
       final pid = await pidOf(pool);
       await expectOpenPids({pid});
-      await pool.execute('SELECT pg_sleep(0.3)');
+      await pool.execute('SELECT pg_sleep(0.6)');
       await expectOpenPids({});
     });
 
