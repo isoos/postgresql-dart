@@ -135,6 +135,58 @@ void main() {
       expect(log, ['a:begin', 'a:commit', 'b:begin', 'b:commit']);
     });
 
+    for (final (name, delay) in [
+      ('just called', Duration.zero),
+      ('already sent', const Duration(milliseconds: 50)),
+    ]) {
+      test('run: waits for a statement left behind, $name', () async {
+        late Future<List<ResultRow>> left;
+        await connection.run((s) async {
+          left = s.execute("SELECT 'left' FROM pg_sleep(0.2)");
+          if (delay > Duration.zero) await Future<void>.delayed(delay);
+        });
+        final next = await connection.execute("SELECT 'next'");
+        expect(next.single.single, 'next');
+        expect((await left).single.single, 'left');
+      });
+    }
+
+    test('run: waits for a statement given up on with `.timeout()`', () async {
+      await expectLater(
+        connection.run(
+          (s) => s
+              .execute("SELECT 'left' FROM pg_sleep(0.2)")
+              .timeout(const Duration(milliseconds: 50)),
+        ),
+        throwsA(isA<TimeoutException>()),
+      );
+      final next = await connection.execute("SELECT 'next'");
+      expect(next.single.single, 'next');
+    });
+
+    test('run: a statement left behind that does not end closes the '
+        'connection', () async {
+      final conn = await Connection.open(
+        await server.endpoint(),
+        settings: ConnectionSettings(
+          connectTimeout: const Duration(seconds: 1),
+          queryTimeout: const Duration(milliseconds: 200),
+        ),
+      );
+      addTearDown(() => conn.close(force: true));
+      late Future<void> left;
+      final result = await conn.run((s) async {
+        left = expectLater(
+          s.execute('SELECT pg_sleep(30)', timeout: const Duration(minutes: 1)),
+          throwsA(isA<PgException>()),
+        );
+        return 'done';
+      });
+      expect(result, 'done');
+      expect(conn.isOpen, isFalse);
+      await left;
+    });
+
     test('run: nested run on the same connection throws', () async {
       await expectLater(
         connection.run((s) => connection.run((s2) => s2.execute('SELECT 1'))),

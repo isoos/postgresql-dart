@@ -346,8 +346,9 @@ abstract class Connection implements Session, SessionExecutor {
 
   /// Calls [fn] with a [Session] on this connection.
   ///
-  /// Like `runTx`, holds the connection until [fn] returns: outside calls wait,
-  /// use of the [Connection] inside [fn] throws.
+  /// Like `runTx`, holds the connection until [fn] returns and the statements it
+  /// left running have ended: outside calls wait, use of the [Connection] inside
+  /// [fn] throws.
   ///
   /// Throws a [PgException] if the connection is closed or not idle, or if [fn]
   /// returns with a transaction open (which is not rolled back). An error

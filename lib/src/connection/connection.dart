@@ -663,6 +663,19 @@ class PgConnectionImplementation extends _PgSessionBase implements Connection {
       } finally {
         // Closed before the check, so [fn] can't leak further statements.
         session._closeSession();
+        // A statement [fn] left running still owns the connection: without
+        // waiting for its end, the next one would get its rows. Bounded, like
+        // the COMMIT of `runTx`.
+        await session._operationLock
+            .withResource(() {})
+            .timeout(
+              session._settings.queryTimeout + _settings.connectTimeout,
+              onTimeout: () {
+                _closeAfterError(
+                  PgException('A statement left running by `run` timed out.'),
+                );
+              },
+            );
         scope.active = false;
       }
       // A closing connection has no transaction to report.

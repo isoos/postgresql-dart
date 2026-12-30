@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.9.1
+
+- Fix `run` (and so `Pool.run`) releasing the connection while a statement of its callback was still running (after a `.timeout()` on it, or a missing `await`): the next statement on the connection got the rows of that one. `run` now waits for it, as `runTx` does.
+
 ## 3.9.0
 
 **Behavior changes:**
