@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.9.1
+
+- Fix closing a connection or a pool without TLS after a socket reset: it threw the `SocketException`, or never completed when the connection was opened in another error zone.
+- Fix `close(force: true)` never completing over TLS while a write is stuck because the server doesn't read it.
+
 ## 3.9.0
 
 **Behavior changes:**

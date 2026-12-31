@@ -100,19 +100,18 @@ Future<ConnectorResult> _openPlain(
     socket.listen(null),
   );
 
-  final outgoingSocket = async.StreamSinkExtensions(socket).transform<Uint8List>(
-    async.StreamSinkTransformer.fromHandlers(
-      handleDone: (out) {
-        // As per the stream channel's guarantees, closing the sink should close
-        // the channel in both directions.
-        socket.destroy();
-        return out.close();
-      },
-    ),
-  );
+  // The socket is not the sink itself, as its `close()` and `done` fail when
+  // the server resets the connection. That error does not reach another error
+  // zone than the one that opened the socket: awaited from there, they would
+  // never complete. The stream already reports it.
+  socket.done.ignore();
+  final outgoing = StreamController<List<int>>(sync: true);
+  // As per the stream channel's guarantees, closing the sink should close the
+  // channel in both directions.
+  outgoing.stream.listen(socket.add, onDone: socket.destroy);
 
   return ConnectorResult(
-    StreamChannel<List<int>>(adaptedStream, outgoingSocket),
+    StreamChannel<List<int>>(adaptedStream, outgoing.sink),
     isSecure: false,
   );
 }
