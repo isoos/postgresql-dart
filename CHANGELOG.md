@@ -4,6 +4,7 @@
 
 - Fix closing a connection or a pool without TLS after a socket reset: it threw the `SocketException`, or never completed when the connection was opened in another error zone.
 - Fix `close(force: true)` never completing over TLS while a write is stuck because the server doesn't read it.
+- Fix an `int` that does not fit into a `smallint` or `integer` parameter (or an array or `int4range` of them) being stored as a different number: it now throws a `FormatException`.
 
 ## 3.9.0
 
