@@ -722,13 +722,10 @@ class PostgresBinaryEncoder {
     throw ArgumentError('Cannot encode `$input` into oid($_typeOid).');
   }
 
-  /// Returns [value] if it fits into a signed integer of [bits] bits.
-  ///
-  /// Throws a [FormatException] otherwise: writing it would keep only the low
-  /// bits, storing a different number.
+  /// Throws instead of silently truncating [value] to [bits].
   static int _checkIntRange(int value, int bits) {
     if (value != value.toSigned(bits)) {
-      throw FormatException(
+      throw ArgumentError(
         'Invalid value for parameter. Out of range for int${bits ~/ 8}: $value',
       );
     }

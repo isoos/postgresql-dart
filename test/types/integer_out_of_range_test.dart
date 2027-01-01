@@ -11,7 +11,7 @@ void main() {
     const int4Min = -2147483648, int4Max = 2147483647;
 
     final throwsOutOfRange = throwsA(
-      isA<FormatException>().having(
+      isA<ArgumentError>().having(
         (e) => e.message,
         'message',
         contains('Out of range'),
