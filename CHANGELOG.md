@@ -5,6 +5,7 @@
 - Fix closing a connection or a pool without TLS after a socket reset: it threw the `SocketException`, or never completed when the connection was opened in another error zone.
 - Fix `close(force: true)` never completing over TLS while a write is stuck because the server doesn't read it.
 - Throw `ArgumentError` instead of silently truncating out-of-range `int2`/`int4` parameters.
+- Fix the statement after `run` (or `Pool.run`) getting the rows of one its callback left running (not awaited, or after `.timeout()`).
 
 ## 3.9.0
 

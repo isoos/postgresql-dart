@@ -79,25 +79,28 @@ abstract class _PgSessionBase implements Session {
           PgException(
             'Session or transaction has already finished, did you forget to await a statement?',
           );
-    } else if (_connection._isClosing) {
-      throw _connection._closeError ??
-          ConnectionClosedException('Connection is closing down');
     }
+    _connection._checkNotClosing();
   }
 
-  /// Runs [callback], guarded by [_operationLock] and cleans up the pending
-  /// resource afterwards.
+  /// Runs [callback], guarded by [_operationLock] and the connection's
+  /// `_wireLock`, and cleans up the pending resource afterwards.
   Future<T> _withResource<T>(FutureOr<T> Function() callback) {
     _checkActive();
     return _operationLock.withResource(() {
       _checkActive();
-      assert(
-        _connection._pending == null,
-        'Previous operation ${_connection._pending} did not clean up.',
-      );
+      // Requested synchronously to keep the order. Sent even if the session
+      // ended meanwhile: it is still ahead of the next session's statements.
+      return _connection._wireLock.withResource(() {
+        _connection._checkNotClosing();
+        assert(
+          _connection._pending == null,
+          'Previous operation ${_connection._pending} did not clean up.',
+        );
 
-      return Future(callback).whenComplete(() {
-        _connection._pending = null;
+        return Future(callback).whenComplete(() {
+          _connection._pending = null;
+        });
       });
     });
   }
@@ -423,6 +426,18 @@ class PgConnectionImplementation extends _PgSessionBase implements Connection {
   /// for `pg_terminate_backend` or `idle_in_transaction_session_timeout`.
   /// Calls made after it throw this error instead of a generic one.
   ServerException? _closeError;
+
+  void _checkNotClosing() {
+    if (_isClosing) {
+      throw _closeError ??
+          ConnectionClosedException('Connection is closing down');
+    }
+  }
+
+  /// Held from sending a statement until its end, whichever session sent it:
+  /// `run` may release [_operationLock] with a statement still running, which
+  /// the next one would otherwise take the rows of.
+  final _wireLock = pool.Pool(1);
 
   _PendingOperation? _pending;
   // Errors happening while a transaction is active will roll back the
@@ -857,12 +872,14 @@ class PgConnectionImplementation extends _PgSessionBase implements Connection {
             // silenced, see above
           }
         } else {
-          // Wait for the previous operation to complete by using the lock
-          await _operationLock.withResource(() {
-            if (!_socketIsBroken) {
-              _channel.sink.add(const TerminateMessage());
-            }
-          });
+          // Wait for the previous operation to complete by using the locks
+          await _operationLock.withResource(
+            () => _wireLock.withResource(() {
+              if (!_socketIsBroken) {
+                _channel.sink.add(const TerminateMessage());
+              }
+            }),
+          );
         }
 
         await Future.wait([_channel.sink.close(), _serverMessages.cancel()]);

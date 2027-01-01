@@ -135,6 +135,115 @@ void main() {
       expect(log, ['a:begin', 'a:commit', 'b:begin', 'b:commit']);
     });
 
+    for (final (name, delay) in [
+      ('just called', Duration.zero),
+      ('already sent', const Duration(milliseconds: 50)),
+    ]) {
+      test(
+        'run: the next statement waits for one left behind, $name',
+        () async {
+          late Future<List<ResultRow>> left;
+          await connection.run((s) async {
+            left = s.execute("SELECT 'left' FROM pg_sleep(0.2)");
+            if (delay > Duration.zero) await Future<void>.delayed(delay);
+          });
+          final next = await connection.execute("SELECT 'next'");
+          expect(next.single.single, 'next');
+          expect((await left).single.single, 'left');
+        },
+      );
+    }
+
+    test('run: returns without waiting for a statement left behind', () async {
+      late Future<List<ResultRow>> left;
+      final sw = Stopwatch()..start();
+      await connection.run((s) async {
+        left = s.execute("SELECT 'left' FROM pg_sleep(0.5)");
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      expect(sw.elapsed, lessThan(const Duration(milliseconds: 400)));
+      expect((await left).single.single, 'left');
+    });
+
+    test('run: the next statement waits for one given up on with '
+        '`.timeout()`', () async {
+      await expectLater(
+        connection.run(
+          (s) => s
+              .execute("SELECT 'left' FROM pg_sleep(0.2)")
+              .timeout(const Duration(milliseconds: 50)),
+        ),
+        throwsA(isA<TimeoutException>()),
+      );
+      final next = await connection.execute("SELECT 'next'");
+      expect(next.single.single, 'next');
+    });
+
+    test('run: the next statement times out waiting for one left behind, '
+        'which still ends fine', () async {
+      late Future<List<ResultRow>> left;
+      await connection.run((s) async {
+        left = s.execute("SELECT 'left' FROM pg_sleep(0.5)");
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await expectLater(
+        connection.execute(
+          "SELECT 'next'",
+          timeout: const Duration(milliseconds: 100),
+        ),
+        throwsA(
+          isA<PgException>().having(
+            (e) => e.message,
+            'message',
+            contains('waiting for the connection'),
+          ),
+        ),
+      );
+      expect((await left).single.single, 'left');
+      expect(connection.isOpen, isTrue);
+      expect((await connection.execute("SELECT 'next'")).single.single, 'next');
+    });
+
+    test('run: the next statement waits for a stream left open', () async {
+      final rows = <ResultRow>[];
+      final streamDone = Completer<void>();
+      await connection.run((s) async {
+        final stmt = await s.prepare("SELECT 'left' FROM pg_sleep(0.3)");
+        stmt.bind(null).listen(rows.add, onDone: streamDone.complete);
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      final next = await connection.execute("SELECT 'next'");
+      expect(next.single.single, 'next');
+      await streamDone.future;
+      expect(rows.single.single, 'left');
+    });
+
+    test('run: a statement still queued when it returns is not sent', () async {
+      await connection.execute('CREATE TEMP TABLE left_behind (v TEXT)');
+      late Future<void> queued;
+      await connection.run((s) async {
+        unawaited(s.execute('SELECT pg_sleep(0.1)'));
+        queued = expectLater(
+          s.execute("INSERT INTO left_behind VALUES ('left')"),
+          throwsA(isA<PgException>()),
+        );
+      });
+      await queued;
+      final next = await connection.execute('SELECT v FROM left_behind');
+      expect(next, isEmpty);
+    });
+
+    test('run: close waits for a statement left behind', () async {
+      final conn = await Connection.open(await server.endpoint());
+      late Future<List<ResultRow>> left;
+      await conn.run((s) async {
+        left = s.execute("SELECT 'left' FROM pg_sleep(0.2)");
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await conn.close();
+      expect((await left).single.single, 'left');
+    });
+
     test('run: nested run on the same connection throws', () async {
       await expectLater(
         connection.run((s) => connection.run((s2) => s2.execute('SELECT 1'))),
