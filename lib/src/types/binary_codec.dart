@@ -86,7 +86,7 @@ class PostgresBinaryEncoder {
         {
           if (input is int) {
             final bd = ByteData(4);
-            bd.setInt32(0, input);
+            bd.setInt32(0, _checkIntRange(input, 32));
             return bd.buffer.asUint8List();
           }
           throw FormatException(
@@ -97,7 +97,7 @@ class PostgresBinaryEncoder {
         {
           if (input is int) {
             final bd = ByteData(2);
-            bd.setInt16(0, input);
+            bd.setInt16(0, _checkIntRange(input, 16));
             return bd.buffer.asUint8List();
           }
           throw FormatException(
@@ -453,7 +453,7 @@ class PostgresBinaryEncoder {
               input,
               TypeOid.smallInteger,
               (_) => 2,
-              (writer, item) => writer.writeInt16(item),
+              (writer, item) => writer.writeInt16(_checkIntRange(item, 16)),
               encoding,
             );
           }
@@ -469,7 +469,7 @@ class PostgresBinaryEncoder {
               input,
               TypeOid.integer,
               (_) => 4,
-              (writer, item) => writer.writeInt32(item),
+              (writer, item) => writer.writeInt32(_checkIntRange(item, 32)),
               encoding,
             );
           }
@@ -720,6 +720,16 @@ class PostgresBinaryEncoder {
       return input;
     }
     throw ArgumentError('Cannot encode `$input` into oid($_typeOid).');
+  }
+
+  /// Throws instead of silently truncating [value] to [bits].
+  static int _checkIntRange(int value, int bits) {
+    if (value != value.toSigned(bits)) {
+      throw ArgumentError(
+        'Invalid value for parameter. Out of range for int${bits ~/ 8}: $value',
+      );
+    }
+    return value;
   }
 
   List<V?> _castOrThrowList<V>(List input) {
