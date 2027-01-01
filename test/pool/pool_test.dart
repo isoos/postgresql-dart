@@ -157,6 +157,24 @@ void main() {
       await db.close();
     });
 
+    test('run: the next caller does not get the rows of a statement given up '
+        'on with `.timeout()`', () async {
+      final db = Pool.withEndpoints([
+        await server.endpoint(),
+      ], settings: PoolSettings(maxConnectionCount: 1));
+      addTearDown(db.close);
+
+      await expectLater(
+        db.run(
+          (s) => s
+              .execute("SELECT 'first' FROM pg_sleep(0.2)")
+              .timeout(const Duration(milliseconds: 50)),
+        ),
+        throwsA(isA<TimeoutException>()),
+      );
+      expect((await db.execute("SELECT 'second'")).single.single, 'second');
+    });
+
     test(
       'run leaving a transaction open throws and drops the connection',
       () async {
