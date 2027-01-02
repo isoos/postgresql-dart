@@ -136,7 +136,38 @@ receives it as `context.locality` and chooses an endpoint.
 ## Custom type codecs
 
 The library supports registering custom type codecs (and generic object encoders)
-through the`ConnectionSettings.typeRegistry`.
+through `ConnectionSettings.typeRegistry`.
+
+### Reading PostgreSQL enum labels
+
+By default, a user-defined enum comes back as `UndecodedBytes`. For a single
+query, cast the column to `text` in SQL. To get a `String` in `toColumnMap()`
+without changing each query, register a codec for that enum's type OID.
+Look it up in the target database because PostgreSQL assigns it when the
+type is created.
+
+Copy the private `_EnumLabelCodec` class from the
+[working example](test/types/decode_test.dart) into your Dart file.
+Replace `public.order_status` with your schema-qualified enum name.
+Use an existing connection (`setup`) to look up the OID, then open a new
+connection to the same `endpoint`. Keep your other connection settings,
+including TLS settings, alongside `typeRegistry`.
+
+```dart
+final lookup = await setup.execute(
+  "SELECT 'public.order_status'::regtype::oid::bigint",
+);
+final oid = lookup.single.single as int;
+final connection = await Connection.open(
+  endpoint,
+  settings: ConnectionSettings(
+    typeRegistry: TypeRegistry(codecs: {oid: _EnumLabelCodec()}),
+  ),
+);
+```
+
+The codec preserves SQL `NULL` as `null` and handles scalar enum labels
+only. Other binary types, including enum arrays, have their own wire formats.
 
 ## Streaming replication protocol
 
